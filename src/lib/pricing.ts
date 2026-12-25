@@ -1,0 +1,120 @@
+import type { QueueTier } from "@/lib/adapters/types";
+
+export interface OpenRouterModelOption {
+  id: string;
+  label: string;
+  tier: "free" | "paid";
+  provider: string;
+}
+
+export const OPENROUTER_MODELS: OpenRouterModelOption[] = [
+  {
+    id: "google/gemini-2.0-flash-exp:free",
+    label: "Gemini 2.0 Flash (Free)",
+    tier: "free",
+    provider: "Google",
+  },
+  {
+    id: "deepseek/deepseek-chat-v3-0324:free",
+    label: "DeepSeek V3 (Free)",
+    tier: "free",
+    provider: "DeepSeek",
+  },
+  {
+    id: "meta-llama/llama-3.3-70b-instruct:free",
+    label: "Llama 3.3 70B (Free)",
+    tier: "free",
+    provider: "Meta",
+  },
+  {
+    id: "anthropic/claude-3.7-sonnet",
+    label: "Claude 3.7 Sonnet (Flagship)",
+    tier: "paid",
+    provider: "Anthropic",
+  },
+  {
+    id: "openai/gpt-4.1",
+    label: "GPT-4.1 (Flagship)",
+    tier: "paid",
+    provider: "OpenAI",
+  },
+  {
+    id: "google/gemini-2.5-pro-preview",
+    label: "Gemini 2.5 Pro (Flagship)",
+    tier: "paid",
+    provider: "Google",
+  },
+];
+
+const VIDEO_RATE_PER_SEC_USD: Record<
+  string,
+  { vip: number; standard: number; priority: number }
+> = {
+  seedance_2_5: { vip: 0.02, standard: 0.045, priority: 0.065 },
+  kling_4_5: { vip: 0.03, standard: 0.06, priority: 0.085 },
+  magi_2: { vip: 0.035, standard: 0.065, priority: 0.09 },
+  happywan: { vip: 0.015, standard: 0.03, priority: 0.045 },
+  muse_video_2: { vip: 0.025, standard: 0.05, priority: 0.07 },
+  flow_manual: { vip: 0, standard: 0, priority: 0 },
+};
+
+const IMAGE_RATE_USD: Record<string, number> = {
+  nano_banana_3: 0.04,
+  seedream_5_5: 0.035,
+  gpt_image_2_6: 0.06,
+  muse_image_2: 0.04,
+};
+
+const AUDIO_RATE_USD: Record<
+  "score" | "sfx" | "room_tone" | "stem_vocal",
+  number
+> = {
+  score: 0.06,
+  sfx: 0.02,
+  room_tone: 0.02,
+  stem_vocal: 0.03,
+};
+
+export function estimateVideoCostUsd(params: {
+  model: string;
+  queueTier: QueueTier;
+  durationSec: number;
+  resolution?: "480p" | "720p" | "1080p" | "4k";
+  referenceVideoSec?: number;
+}): { costUsd: number; warning?: string } {
+  const rates = VIDEO_RATE_PER_SEC_USD[params.model] ?? {
+    vip: 0.025,
+    standard: 0.05,
+    priority: 0.075,
+  };
+  const basePerSec = rates[params.queueTier] ?? rates.vip;
+  const resMultiplier =
+    params.resolution === "4k"
+      ? 1.8
+      : params.resolution === "1080p"
+        ? 1.25
+        : params.resolution === "480p"
+          ? 0.65
+          : 1.0;
+
+  const billableSec =
+    Math.max(1, params.durationSec) + Math.max(0, params.referenceVideoSec ?? 0);
+  const costUsd = Number((billableSec * basePerSec * resMultiplier).toFixed(4));
+
+  const warning =
+    params.referenceVideoSec && params.referenceVideoSec > 0
+      ? `Reference-video billing active: charging ${params.referenceVideoSec}s input + ${params.durationSec}s output (${billableSec}s total).`
+      : undefined;
+
+  return { costUsd, warning };
+}
+
+export function estimateImageCostUsd(model: string): number {
+  return IMAGE_RATE_USD[model] ?? 0.04;
+}
+
+export function estimateAudioCostUsd(
+  trackType: "score" | "sfx" | "room_tone" | "stem_vocal"
+): number {
+  return AUDIO_RATE_USD[trackType] ?? 0.04;
+}
