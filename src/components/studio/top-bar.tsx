@@ -133,7 +133,7 @@ export function TopBar({
   };
 
   return (
-    <header className="flex h-13 shrink-0 items-center justify-between gap-3 border-b border-border bg-card/95 px-3.5 backdrop-blur-sm">
+    <header className="flex min-h-14 flex-wrap shrink-0 items-center justify-between gap-2.5 border-b border-border bg-card/95 px-3.5 py-1.5 backdrop-blur-sm">
       {/* Left: Studio Identity & Project Selector */}
       <div className="flex items-center gap-2.5 min-w-0">
         <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-primary/15 border border-primary/30 text-primary">
@@ -153,12 +153,14 @@ export function TopBar({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectLabel>Local Projects</SelectLabel>
-                  {snapshot.projects.map((p) => (
-                    <SelectItem key={p.id} value={p.id}>
-                      {p.title}
-                    </SelectItem>
-                  ))}
+                  <SelectGroup>
+                    <SelectLabel>Local Projects</SelectLabel>
+                    {snapshot.projects.map((p) => (
+                      <SelectItem key={p.id} value={p.id}>
+                        {p.title}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
                 </SelectContent>
               </Select>
             ) : (
@@ -225,7 +227,7 @@ export function TopBar({
                 type="button"
                 onClick={() => onStageChange(stage.id)}
                 className={cn(
-                  "flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-[transform,background-color,color,box-shadow] duration-150 [transition-timing-function:var(--ease-out)] active:scale-[0.97]",
+                  "flex items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-medium transition-[transform,background-color,color,box-shadow] duration-150 [transition-timing-function:var(--ease-out)] active:scale-[0.97]",
                   isActive
                     ? "bg-primary text-primary-foreground shadow-sm"
                     : "text-muted-foreground hover:bg-accent/70 hover:text-foreground"
@@ -317,12 +319,14 @@ export function TopBar({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectLabel>Active Video Adapter</SelectLabel>
-              {VIDEO_MODELS.map((m) => (
-                <SelectItem key={m.id} value={m.id}>
-                  {m.label}
-                </SelectItem>
-              ))}
+              <SelectGroup>
+                <SelectLabel>Active Video Adapter</SelectLabel>
+                {VIDEO_MODELS.map((m) => (
+                  <SelectItem key={m.id} value={m.id}>
+                    {m.label}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
             </SelectContent>
           </Select>
         )}
@@ -341,10 +345,12 @@ export function TopBar({
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectLabel>Queue Routing</SelectLabel>
-            <SelectItem value="vip">VIP (Low $)</SelectItem>
-            <SelectItem value="standard">Standard</SelectItem>
-            <SelectItem value="priority">Priority</SelectItem>
+            <SelectGroup>
+              <SelectLabel>Queue Routing</SelectLabel>
+              <SelectItem value="vip">VIP (Low $)</SelectItem>
+              <SelectItem value="standard">Standard</SelectItem>
+              <SelectItem value="priority">Priority</SelectItem>
+            </SelectGroup>
           </SelectContent>
         </Select>
 
@@ -354,7 +360,7 @@ export function TopBar({
             <button
               type="button"
               className={cn(
-                "flex h-8 items-center gap-2 rounded-md border px-2.5 text-xs font-medium tabular-nums transition-[transform,background-color,border-color] duration-150 active:scale-[0.97]",
+                "flex h-8 items-center gap-2 whitespace-nowrap rounded-md border px-2.5 text-xs font-medium tabular-nums transition-[transform,background-color,border-color] duration-150 active:scale-[0.97]",
                 isAtCap
                   ? "border-red-500/50 bg-red-500/15 text-red-200 hover:bg-red-500/25"
                   : isNearCap

@@ -161,7 +161,7 @@ export function Stage4Edit({
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2 rounded-md border border-border bg-background/70 px-3 py-1.5">
             <Volume2 className="h-3.5 w-3.5 text-primary" />
             <span className="text-xs text-muted-foreground">
@@ -282,7 +282,7 @@ export function Stage4Edit({
                   <div
                     key={track.id}
                     style={{ width: `${widthPct}%` }}
-                    className="flex items-center justify-between rounded border border-amber-500/25 bg-amber-500/10 px-2.5 py-1 text-[11px]"
+                    className="flex min-w-[230px] items-center justify-between gap-2 rounded border border-amber-500/25 bg-amber-500/10 px-2.5 py-1 text-[11px]"
                   >
                     <span className="flex items-center gap-1.5 truncate font-medium text-amber-100">
                       <Music className="h-3 w-3 text-primary shrink-0" />

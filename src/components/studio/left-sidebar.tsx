@@ -159,7 +159,7 @@ export function LeftSidebar({
                         : "border-transparent bg-background/40 text-muted-foreground hover:border-border hover:bg-accent/50 hover:text-foreground"
                     )}
                   >
-                    <div className="flex items-center justify-between gap-1.5">
+                    <span className="flex w-full items-center justify-between gap-1.5">
                       <span className="flex items-center gap-1.5 text-xs font-semibold truncate">
                         <Film
                           className={cn(
@@ -172,18 +172,18 @@ export function LeftSidebar({
                       <span className="text-[10px] font-mono tabular-nums text-muted-foreground">
                         {totalSec > 0 ? `${totalSec}s` : "~60s"}
                       </span>
-                    </div>
-                    <div className="text-[11px] truncate opacity-90">
+                    </span>
+                    <span className="block w-full text-[11px] truncate opacity-90">
                       {ep.title}
-                    </div>
-                    <div className="flex items-center justify-between text-[10px] text-muted-foreground pt-0.5">
+                    </span>
+                    <span className="flex w-full items-center justify-between text-[10px] text-muted-foreground pt-0.5">
                       <span>{epClips.length} clips</span>
                       {epClips.length > 0 && (
                         <span className="text-emerald-400/90 tabular-nums">
                           {passedCount}/{epClips.length} passed
                         </span>
                       )}
-                    </div>
+                    </span>
                   </button>
                 );
               })}

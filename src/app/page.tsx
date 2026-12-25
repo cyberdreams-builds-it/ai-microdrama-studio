@@ -1,5 +1,5 @@
 import { desc, eq, inArray } from "drizzle-orm";
-import { StudioWorkspace } from "@/components/studio/studio-workspace";
+import { StudioClientShell } from "@/components/studio/studio-client-shell";
 import { db } from "@/db";
 import {
   assets,
@@ -100,5 +100,5 @@ function loadInitialStudioSnapshot(): StudioSnapshot {
 
 export default function HomePage() {
   const initialSnapshot = loadInitialStudioSnapshot();
-  return <StudioWorkspace initialSnapshot={initialSnapshot} />;
+  return <StudioClientShell initialSnapshot={initialSnapshot} />;
 }
