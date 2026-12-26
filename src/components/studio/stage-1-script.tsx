@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowRight,
   Check,
@@ -8,7 +9,6 @@ import {
   Loader2,
   Sparkles,
 } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import type { ProjectRow } from "@/db/schema";
 import { cn } from "@/lib/utils";
 import type { StudioStage } from "@/types/studio";
@@ -92,147 +92,179 @@ export function Stage1Script({
 
   return (
     <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-6 py-10">
-      {/* Top Pill Toggle — Appears ONLY after analysis has been run */}
+      {/* Top Gliding Pill Toggle — Appears ONLY after analysis has been run */}
       {hasAudit && (
         <div className="mb-6 flex justify-center">
           <div className="inline-flex items-center rounded-full border border-[rgba(148,179,224,0.18)] bg-[#0b1120] p-1">
-            <button
-              type="button"
-              onClick={() => setActiveTab("manuscript")}
-              className={cn(
-                "rounded-full px-4 py-1.5 text-xs font-medium transition-colors",
-                activeTab === "manuscript"
-                  ? "bg-[#e2e8f0] text-[#050811] font-semibold"
-                  : "text-[#94a3b8] hover:text-[#f1f5f9]"
-              )}
-            >
-              Manuscript
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab("audit")}
-              className={cn(
-                "rounded-full px-4 py-1.5 text-xs font-medium transition-colors",
-                activeTab === "audit"
-                  ? "bg-[#e2e8f0] text-[#050811] font-semibold"
-                  : "text-[#94a3b8] hover:text-[#f1f5f9]"
-              )}
-            >
-              Audit &amp; Episode Map
-            </button>
+            {(
+              [
+                { id: "manuscript", label: "Manuscript" },
+                { id: "audit", label: "Audit & Episode Map" },
+              ] as const
+            ).map((tab) => {
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={cn(
+                    "relative rounded-full px-4 py-1.5 text-xs font-medium transition-colors",
+                    active
+                      ? "text-[#050811] font-semibold"
+                      : "text-[#94a3b8] hover:text-[#f1f5f9]"
+                  )}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="stage1-canvas-tab"
+                      transition={{
+                        type: "spring",
+                        stiffness: 380,
+                        damping: 32,
+                      }}
+                      className="absolute inset-0 rounded-full bg-[#e2e8f0]"
+                    />
+                  )}
+                  <span className="relative z-10">{tab.label}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
       )}
 
-      {activeTab === "manuscript" || !hasAudit ? (
-        <>
-          {/* Single Spacious Manuscript Canvas */}
-          <div className="flex flex-1 flex-col rounded-2xl border border-[rgba(148,179,224,0.14)] bg-[#0b1120] shadow-[0_20px_50px_rgba(2,6,23,0.45)]">
-            <div className="flex items-center justify-between border-b border-[rgba(148,179,224,0.1)] px-6 py-3.5">
-              <div className="flex items-center gap-3 text-xs text-[#94a3b8]">
-                <span>Manuscript Canvas</span>
-                <span className="font-mono text-[11px] tabular-nums">
-                  {wordCount} words
-                </span>
-                {savedNotice && (
-                  <span className="inline-flex items-center gap-1 text-[#34d399]">
-                    <Check className="h-3 w-3" />
-                    Saved
+      <AnimatePresence mode="wait">
+        {activeTab === "manuscript" || !hasAudit ? (
+          <motion.div
+            key="manuscript-canvas"
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.18 }}
+            className="flex flex-1 flex-col"
+          >
+            {/* Single Spacious Manuscript Canvas */}
+            <div className="flex flex-1 flex-col rounded-2xl border border-[rgba(148,179,224,0.14)] bg-[#0b1120] shadow-[0_20px_50px_rgba(2,6,23,0.45)]">
+              <div className="flex items-center justify-between border-b border-[rgba(148,179,224,0.1)] px-6 py-3.5">
+                <div className="flex items-center gap-3 text-xs text-[#94a3b8]">
+                  <span>Manuscript Canvas</span>
+                  <span className="font-mono text-[11px] tabular-nums">
+                    {wordCount} words
                   </span>
-                )}
+                  {savedNotice && (
+                    <span className="inline-flex items-center gap-1 text-[#34d399]">
+                      <Check className="h-3 w-3" />
+                      Saved
+                    </span>
+                  )}
+                </div>
+
+                <div>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".pdf,.docx,.fdx,.txt,.md"
+                    className="hidden"
+                    onChange={handleUploadReplace}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs text-[#94a3b8] transition-colors hover:bg-[rgba(24,39,72,0.45)] hover:text-[#f1f5f9]"
+                  >
+                    <FileUp className="h-3.5 w-3.5" />
+                    Import File
+                  </button>
+                </div>
               </div>
 
-              <div>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".pdf,.docx,.fdx,.txt,.md"
-                  className="hidden"
-                  onChange={handleUploadReplace}
-                />
+              <textarea
+                value={sourceText}
+                onChange={(e) => setSourceText(e.target.value)}
+                onBlur={() => void handleBlurSave()}
+                placeholder="Paste or type your chapter, scene, or screenplay here..."
+                className="smooth-scroll min-h-[460px] w-full flex-1 resize-none bg-transparent px-8 py-7 font-mono text-[13px] leading-[1.8] text-[#f1f5f9] placeholder:text-[#94a3b8]/55 focus:outline-none"
+              />
+            </div>
+
+            {/* Single Centered Primary CTA with Subtle Emerald Glow */}
+            <div className="mt-7 flex justify-center">
+              <motion.button
+                type="button"
+                whileHover={{ y: -1 }}
+                whileTap={{ scale: 0.97 }}
+                transition={{ type: "spring", stiffness: 400, damping: 28 }}
+                disabled={analyzing || !sourceText.trim()}
+                onClick={handleAnalyze}
+                className="inline-flex h-10 items-center gap-2 rounded-full bg-[#e2e8f0] px-7 text-xs font-semibold text-[#050811] shadow-[0_0_26px_rgba(52,211,153,0.18)] transition-colors hover:bg-white disabled:pointer-events-none disabled:opacity-45"
+              >
+                {analyzing ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Analyzing Script...</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="h-4 w-4 text-[#050811]" />
+                    <span>Analyze Script with Co-Director →</span>
+                  </>
+                )}
+              </motion.button>
+            </div>
+          </motion.div>
+        ) : (
+          <motion.div
+            key="audit-canvas"
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.18 }}
+            className="flex flex-1 flex-col"
+          >
+            {/* Audit & Episode Map View */}
+            <div className="flex flex-1 flex-col rounded-2xl border border-[rgba(148,179,224,0.14)] bg-[#0b1120] shadow-[0_20px_50px_rgba(2,6,23,0.45)]">
+              <div className="flex items-center justify-between border-b border-[rgba(148,179,224,0.1)] px-6 py-3.5">
+                <span className="text-xs font-medium text-[#94a3b8]">
+                  Adaptation Audit &amp; Serialized Episode Map
+                </span>
                 <button
                   type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs text-[#94a3b8] transition-colors hover:bg-[rgba(24,39,72,0.45)] hover:text-[#f1f5f9]"
+                  onClick={handleAnalyze}
+                  disabled={analyzing}
+                  className="text-xs text-blue-300 hover:text-blue-200"
                 >
-                  <FileUp className="h-3.5 w-3.5" />
-                  Import File
+                  {analyzing ? "Re-analyzing..." : "Re-run Analysis"}
                 </button>
               </div>
+
+              <textarea
+                value={auditMd}
+                onChange={(e) => setAuditMd(e.target.value)}
+                onBlur={() => void onSaveProject({ auditMd })}
+                className="smooth-scroll min-h-[460px] w-full flex-1 resize-none bg-transparent px-8 py-7 font-mono text-[13px] leading-[1.75] text-[#e2e8f0] focus:outline-none"
+              />
             </div>
 
-            <textarea
-              value={sourceText}
-              onChange={(e) => setSourceText(e.target.value)}
-              onBlur={() => void handleBlurSave()}
-              placeholder="Paste or type your chapter, scene, or screenplay here..."
-              className="min-h-[460px] w-full flex-1 resize-none bg-transparent px-8 py-7 font-mono text-[13px] leading-[1.8] text-[#f1f5f9] placeholder:text-[#94a3b8]/55 focus:outline-none"
-            />
-          </div>
-
-          {/* Single Centered Primary CTA */}
-          <div className="mt-7 flex justify-center">
-            <Button
-              size="lg"
-              disabled={analyzing || !sourceText.trim()}
-              onClick={handleAnalyze}
-              className="h-10 rounded-full bg-[#e2e8f0] px-7 text-xs font-semibold text-[#050811] hover:bg-white"
-            >
-              {analyzing ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  Analyzing Script...
-                </>
-              ) : (
-                <>
-                  <Sparkles className="h-4 w-4" />
-                  Analyze Script
-                </>
-              )}
-            </Button>
-          </div>
-        </>
-      ) : (
-        <>
-          {/* Audit & Episode Map View (Shown only when toggled after analysis) */}
-          <div className="flex flex-1 flex-col rounded-2xl border border-[rgba(148,179,224,0.14)] bg-[#0b1120] shadow-[0_20px_50px_rgba(2,6,23,0.45)]">
-            <div className="flex items-center justify-between border-b border-[rgba(148,179,224,0.1)] px-6 py-3.5">
-              <span className="text-xs font-medium text-[#94a3b8]">
-                Adaptation Audit &amp; Serialized Episode Map
-              </span>
-              <button
+            <div className="mt-7 flex justify-center">
+              <motion.button
                 type="button"
-                onClick={handleAnalyze}
-                disabled={analyzing}
-                className="text-xs text-blue-300 hover:text-blue-200"
+                whileHover={{ y: -1 }}
+                whileTap={{ scale: 0.97 }}
+                transition={{ type: "spring", stiffness: 400, damping: 28 }}
+                onClick={async () => {
+                  await onSaveProject({ auditMd });
+                  onAdvanceStage(2);
+                }}
+                className="inline-flex h-10 items-center gap-2 rounded-full bg-[#e2e8f0] px-7 text-xs font-semibold text-[#050811] shadow-[0_0_26px_rgba(52,211,153,0.18)] transition-colors hover:bg-white"
               >
-                {analyzing ? "Re-analyzing..." : "Re-run Analysis"}
-              </button>
+                <span>Continue to Cast &amp; Sets</span>
+                <ArrowRight className="h-4 w-4" />
+              </motion.button>
             </div>
-
-            <textarea
-              value={auditMd}
-              onChange={(e) => setAuditMd(e.target.value)}
-              onBlur={() => void onSaveProject({ auditMd })}
-              className="min-h-[460px] w-full flex-1 resize-none bg-transparent px-8 py-7 font-mono text-[13px] leading-[1.75] text-[#e2e8f0] focus:outline-none"
-            />
-          </div>
-
-          <div className="mt-7 flex justify-center">
-            <Button
-              size="lg"
-              onClick={async () => {
-                await onSaveProject({ auditMd });
-                onAdvanceStage(2);
-              }}
-              className="h-10 rounded-full bg-[#e2e8f0] px-7 text-xs font-semibold text-[#050811] hover:bg-white"
-            >
-              Continue to Cast &amp; Sets
-              <ArrowRight className="h-4 w-4" />
-            </Button>
-          </div>
-        </>
-      )}
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

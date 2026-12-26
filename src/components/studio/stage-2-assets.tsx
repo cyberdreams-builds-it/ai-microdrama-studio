@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowLeftRight,
   ArrowRight,
@@ -81,6 +82,26 @@ const ASSET_TYPE_META: Record<
   location_plate: { label: "Asymmetric Location", badge: "sky" },
   prop_sheet: { label: "Hero Prop", badge: "secondary" },
   group_extras: { label: "Group Extras", badge: "secondary" },
+};
+
+const gridStaggerVariants = {
+  hidden: { opacity: 0 },
+  show: {
+    opacity: 1,
+    transition: {
+      staggerChildren: 0.04,
+    },
+  },
+};
+
+const cardItemVariants = {
+  hidden: { opacity: 0, y: 10, scale: 0.99 },
+  show: {
+    opacity: 1,
+    y: 0,
+    scale: 1,
+    transition: { type: "spring" as const, stiffness: 320, damping: 28 },
+  },
 };
 
 export function Stage2Assets({
@@ -202,7 +223,7 @@ export function Stage2Assets({
                 New Asset
               </Button>
             </DialogTrigger>
-            <DialogContent className="max-w-lg border-[rgba(148,179,224,0.2)] bg-[#0b1120]">
+            <DialogContent className="max-w-lg border-[rgba(148,179,224,0.22)] bg-[rgba(11,17,32,0.92)] backdrop-blur-2xl">
               <DialogHeader>
                 <DialogTitle>Add Visual Asset</DialogTitle>
                 <DialogDescription className="text-[#94a3b8]">
@@ -302,19 +323,21 @@ export function Stage2Assets({
             </DialogContent>
           </Dialog>
 
-          <Button
-            size="sm"
+          <motion.button
+            type="button"
+            whileHover={{ y: -1 }}
+            whileTap={{ scale: 0.97 }}
             onClick={() => onAdvanceStage(3)}
-            className="bg-[#e2e8f0] text-[#050811] hover:bg-white"
+            className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[#e2e8f0] px-3 text-xs font-semibold text-[#050811] transition-colors hover:bg-white"
           >
-            Episodes
+            <span>Episodes</span>
             <ArrowRight className="h-3.5 w-3.5" />
-          </Button>
+          </motion.button>
         </div>
       </div>
 
-      {/* Collapsible 60:30:10 Visual Palette (Moved from Stage 1) */}
-      <div className="rounded-xl border border-[rgba(148,179,224,0.14)] bg-[#0b1120]">
+      {/* Collapsible 60:30:10 Visual Palette */}
+      <div className="overflow-hidden rounded-xl border border-[rgba(148,179,224,0.14)] bg-[#0b1120]">
         <button
           type="button"
           onClick={() => setPaletteOpen((v) => !v)}
@@ -332,40 +355,50 @@ export function Stage2Assets({
           />
         </button>
 
-        {paletteOpen && (
-          <div className="grid grid-cols-1 gap-3 border-t border-[rgba(148,179,224,0.1)] p-4 md:grid-cols-3">
-            <div className="space-y-1">
-              <label className="text-[11px] text-[#94a3b8]">
-                60% Dominant Surfaces &amp; Ambient Kelvin
-              </label>
-              <Input
-                value={pal60}
-                onChange={(e) => setPal60(e.target.value)}
-                onBlur={() => void savePaletteFields()}
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-[11px] text-[#94a3b8]">
-                30% Secondary Architecture &amp; Practicals
-              </label>
-              <Input
-                value={pal30}
-                onChange={(e) => setPal30(e.target.value)}
-                onBlur={() => void savePaletteFields()}
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-[11px] text-[#94a3b8]">
-                10% Hero Contrast &amp; Specular Accent
-              </label>
-              <Input
-                value={pal10}
-                onChange={(e) => setPal10(e.target.value)}
-                onBlur={() => void savePaletteFields()}
-              />
-            </div>
-          </div>
-        )}
+        <AnimatePresence initial={false}>
+          {paletteOpen && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: "auto" }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.2 }}
+              className="overflow-hidden border-t border-[rgba(148,179,224,0.1)]"
+            >
+              <div className="grid grid-cols-1 gap-3 p-4 md:grid-cols-3">
+                <div className="space-y-1">
+                  <label className="text-[11px] text-[#94a3b8]">
+                    60% Dominant Surfaces &amp; Ambient Kelvin
+                  </label>
+                  <Input
+                    value={pal60}
+                    onChange={(e) => setPal60(e.target.value)}
+                    onBlur={() => void savePaletteFields()}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[11px] text-[#94a3b8]">
+                    30% Secondary Architecture &amp; Practicals
+                  </label>
+                  <Input
+                    value={pal30}
+                    onChange={(e) => setPal30(e.target.value)}
+                    onBlur={() => void savePaletteFields()}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[11px] text-[#94a3b8]">
+                    10% Hero Contrast &amp; Specular Accent
+                  </label>
+                  <Input
+                    value={pal10}
+                    onChange={(e) => setPal10(e.target.value)}
+                    onBlur={() => void savePaletteFields()}
+                  />
+                </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
 
       {/* Filter Pills */}
@@ -387,9 +420,10 @@ export function Stage2Assets({
             },
           ] as const
         ).map((tab) => (
-          <button
+          <motion.button
             key={tab.id}
             type="button"
+            whileTap={{ scale: 0.97 }}
             onClick={() => setFilterTab(tab.id)}
             className={cn(
               "rounded-full px-3.5 py-1 text-xs font-medium transition-colors",
@@ -399,11 +433,11 @@ export function Stage2Assets({
             )}
           >
             {tab.label}
-          </button>
+          </motion.button>
         ))}
       </div>
 
-      {/* Assets Grid or Clean Empty State */}
+      {/* Staggered Assets Grid or Clean Empty State */}
       {filteredAssets.length === 0 ? (
         <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[rgba(148,179,224,0.2)] bg-[#0b1120]/60 px-6 py-16 text-center">
           <User className="h-8 w-8 text-[#94a3b8]/60" />
@@ -425,7 +459,13 @@ export function Stage2Assets({
           </Button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        <motion.div
+          key={filterTab}
+          variants={gridStaggerVariants}
+          initial="hidden"
+          animate="show"
+          className="grid grid-cols-1 gap-5 lg:grid-cols-2"
+        >
           {filteredAssets.map((asset) => (
             <AssetCard
               key={asset.id}
@@ -436,7 +476,7 @@ export function Stage2Assets({
               onDelete={onDeleteAsset}
             />
           ))}
-        </div>
+        </motion.div>
       )}
     </div>
   );
@@ -519,7 +559,11 @@ function AssetCard({
   };
 
   return (
-    <div className="flex flex-col rounded-2xl border border-[rgba(148,179,224,0.14)] bg-[#0b1120] p-4 space-y-3.5">
+    <motion.div
+      variants={cardItemVariants}
+      whileHover={{ y: -1 }}
+      className="flex flex-col rounded-2xl border border-[rgba(148,179,224,0.14)] bg-[#0b1120] p-4 space-y-3.5 transition-colors hover:border-[rgba(147,197,253,0.28)]"
+    >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           {isLocation ? (
@@ -711,20 +755,22 @@ function AssetCard({
           )}
         </Button>
 
-        <Button
-          size="sm"
+        <motion.button
+          type="button"
+          whileHover={{ y: -1 }}
+          whileTap={{ scale: 0.97 }}
           onClick={handleGenerate}
           disabled={busy}
-          className="bg-[#e2e8f0] text-[#050811] hover:bg-white"
+          className="inline-flex h-7 items-center gap-1.5 rounded-md bg-[#e2e8f0] px-3 text-[11px] font-semibold text-[#050811] transition-colors hover:bg-white disabled:opacity-50"
         >
           {busy ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
           ) : (
             <Sparkles className="h-3.5 w-3.5" />
           )}
-          Generate ({formatUsd(estimatedCostUsd)})
-        </Button>
+          <span>Generate ({formatUsd(estimatedCostUsd)})</span>
+        </motion.button>
       </div>
-    </div>
+    </motion.div>
   );
 }

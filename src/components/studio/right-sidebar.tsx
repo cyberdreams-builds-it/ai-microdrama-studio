@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   Camera,
   ChevronDown,
@@ -96,18 +97,15 @@ export function RightSidebar({
   const [likedIds, setLikedIds] = React.useState<string[]>([]);
   const bottomRef = React.useRef<HTMLDivElement>(null);
 
-  // Dynamically load OpenRouter free & flagship models
   React.useEffect(() => {
     let active = true;
     fetch("/api/openrouter/models")
       .then((res) => (res.ok ? res.json() : null))
-      .then(
-        (data: { models?: OpenRouterModelOption[] } | null) => {
-          if (active && data?.models && data.models.length > 0) {
-            setModelOptions(data.models);
-          }
+      .then((data: { models?: OpenRouterModelOption[] } | null) => {
+        if (active && data?.models && data.models.length > 0) {
+          setModelOptions(data.models);
         }
-      )
+      })
       .catch(() => {});
     return () => {
       active = false;
@@ -143,7 +141,12 @@ export function RightSidebar({
   const generatedItems = [
     ...assets
       .filter((a) => a.localFilePath)
-      .map((a) => ({ id: a.id, label: a.label, path: a.localFilePath!, kind: "PNG" })),
+      .map((a) => ({
+        id: a.id,
+        label: a.label,
+        path: a.localFilePath!,
+        kind: "PNG",
+      })),
     ...clips
       .filter((c) => c.localVideoPath)
       .map((c) => ({
@@ -154,7 +157,12 @@ export function RightSidebar({
       })),
     ...audioTracks
       .filter((t) => t.localFilePath)
-      .map((t) => ({ id: t.id, label: t.title, path: t.localFilePath!, kind: "AUD" })),
+      .map((t) => ({
+        id: t.id,
+        label: t.title,
+        path: t.localFilePath!,
+        kind: "AUD",
+      })),
   ];
 
   const likedItems = [
@@ -162,7 +170,9 @@ export function RightSidebar({
       .filter((a) => likedIds.includes(a.id))
       .map((a) => ({ id: a.id, label: a.label })),
     ...generatedItems
-      .filter((g) => likedIds.includes(g.id) && !assets.some((a) => a.id === g.id))
+      .filter(
+        (g) => likedIds.includes(g.id) && !assets.some((a) => a.id === g.id)
+      )
       .map((g) => ({ id: g.id, label: g.label })),
   ];
 
@@ -230,8 +240,11 @@ export function RightSidebar({
       <ScrollArea className="flex-1">
         <div className="p-3.5 space-y-2.5">
           {messages.map((msg) => (
-            <div
+            <motion.div
               key={msg.id}
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.16 }}
               className={cn(
                 "rounded-xl border px-3 py-2.5 text-xs leading-relaxed whitespace-pre-wrap",
                 msg.role === "user"
@@ -240,7 +253,7 @@ export function RightSidebar({
               )}
             >
               {msg.content}
-            </div>
+            </motion.div>
           ))}
           {sendingChat && (
             <div className="mr-4 flex items-center gap-2 rounded-xl border border-[rgba(148,179,224,0.12)] bg-[#050811]/75 px-3 py-2.5 text-xs text-[#94a3b8]">
@@ -253,58 +266,68 @@ export function RightSidebar({
       </ScrollArea>
 
       {/* Strict Stage Gating: Quick Actions render ONLY on Stage 3 (Episodes) */}
-      {activeStage === 3 && (
-        <div className="border-t border-[rgba(148,179,224,0.12)] bg-[#050811]/45 px-3.5 py-2.5 space-y-1.5">
-          <div className="text-[10px] font-medium text-[#94a3b8]">
-            Episode Shot Tools
-          </div>
-          <div className="grid grid-cols-3 gap-1.5">
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-7 px-2 text-[10px] justify-start"
-              onClick={onQuickPatchInsert}
-            >
-              <Wand2 className="h-3 w-3 text-blue-400" />
-              Patch Insert
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-7 px-2 text-[10px] justify-start"
-              onClick={onQuickExtractLastFrame}
-            >
-              <Camera className="h-3 w-3 text-sky-400" />
-              Last Frame
-            </Button>
-            {episode ? (
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-7 px-2 text-[10px] justify-start"
-                asChild
-              >
-                <a
-                  href={`/api/shotlist?episodeId=${encodeURIComponent(episode.id)}`}
-                  download
+      <AnimatePresence initial={false}>
+        {activeStage === 3 && (
+          <motion.div
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: "auto" }}
+            exit={{ opacity: 0, height: 0 }}
+            transition={{ duration: 0.18 }}
+            className="overflow-hidden border-t border-[rgba(148,179,224,0.12)] bg-[#050811]/45"
+          >
+            <div className="px-3.5 py-2.5 space-y-1.5">
+              <div className="text-[10px] font-medium text-[#94a3b8]">
+                Episode Shot Tools
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-7 px-2 text-[10px] justify-start"
+                  onClick={onQuickPatchInsert}
                 >
-                  <Download className="h-3 w-3 text-[#34d399]" />
-                  shotlist.html
-                </a>
-              </Button>
-            ) : (
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-7 px-2 text-[10px]"
-                disabled
-              >
-                shotlist.html
-              </Button>
-            )}
-          </div>
-        </div>
-      )}
+                  <Wand2 className="h-3 w-3 text-blue-400" />
+                  Patch Insert
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-7 px-2 text-[10px] justify-start"
+                  onClick={onQuickExtractLastFrame}
+                >
+                  <Camera className="h-3 w-3 text-sky-400" />
+                  Last Frame
+                </Button>
+                {episode ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-7 px-2 text-[10px] justify-start"
+                    asChild
+                  >
+                    <a
+                      href={`/api/shotlist?episodeId=${encodeURIComponent(episode.id)}`}
+                      download
+                    >
+                      <Download className="h-3 w-3 text-[#34d399]" />
+                      shotlist.html
+                    </a>
+                  </Button>
+                ) : (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-7 px-2 text-[10px]"
+                    disabled
+                  >
+                    shotlist.html
+                  </Button>
+                )}
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* + Assets Drawer (Cast | Uploads | Generations | Liked) */}
       <div className="border-t border-[rgba(148,179,224,0.12)] bg-[#0b1120]">
@@ -324,127 +347,144 @@ export function RightSidebar({
           )}
         </button>
 
-        {drawerOpen && (
-          <div className="max-h-56 overflow-y-auto border-t border-[rgba(148,179,224,0.1)] px-3.5 pb-3 pt-2">
-            <Tabs defaultValue="cast">
-              <TabsList className="grid h-7 w-full grid-cols-4 bg-[#050811]">
-                <TabsTrigger value="cast" className="text-[10px]">
-                  Cast
-                </TabsTrigger>
-                <TabsTrigger value="uploads" className="text-[10px]">
-                  Uploads
-                </TabsTrigger>
-                <TabsTrigger value="generations" className="text-[10px]">
-                  Generations
-                </TabsTrigger>
-                <TabsTrigger value="liked" className="text-[10px]">
-                  Liked
-                </TabsTrigger>
-              </TabsList>
+        <AnimatePresence initial={false}>
+          {drawerOpen && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: "auto" }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{
+                type: "spring",
+                stiffness: 340,
+                damping: 32,
+                mass: 0.85,
+              }}
+              className="overflow-hidden border-t border-[rgba(148,179,224,0.1)] bg-[rgba(11,17,32,0.92)] backdrop-blur-xl"
+            >
+              <div className="max-h-56 overflow-y-auto px-3.5 pb-3 pt-2">
+                <Tabs defaultValue="cast">
+                  <TabsList className="grid h-7 w-full grid-cols-4 bg-[#050811]">
+                    <TabsTrigger value="cast" className="text-[10px]">
+                      Cast
+                    </TabsTrigger>
+                    <TabsTrigger value="uploads" className="text-[10px]">
+                      Uploads
+                    </TabsTrigger>
+                    <TabsTrigger value="generations" className="text-[10px]">
+                      Generations
+                    </TabsTrigger>
+                    <TabsTrigger value="liked" className="text-[10px]">
+                      Liked
+                    </TabsTrigger>
+                  </TabsList>
 
-              <TabsContent value="cast" className="space-y-1.5 pt-2">
-                {assets.length === 0 ? (
-                  <p className="py-3 text-center text-[11px] text-[#94a3b8]">
-                    No cast or set sheets added yet.
-                  </p>
-                ) : (
-                  assets.map((a) => (
-                    <div
-                      key={a.id}
-                      className="flex items-center justify-between rounded-lg border border-[rgba(148,179,224,0.12)] bg-[#050811]/70 px-2.5 py-1.5 text-[11px]"
-                    >
-                      <span className="truncate text-[#e2e8f0]">{a.label}</span>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        {a.isLocked ? (
-                          <Lock className="h-3 w-3 text-[#34d399]" />
-                        ) : (
-                          <ImageIcon className="h-3 w-3 text-[#94a3b8]" />
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => toggleLiked(a.id)}
-                          className={cn(
-                            "text-[#94a3b8] hover:text-blue-300",
-                            likedIds.includes(a.id) && "text-blue-400"
-                          )}
+                  <TabsContent value="cast" className="space-y-1.5 pt-2">
+                    {assets.length === 0 ? (
+                      <p className="py-3 text-center text-[11px] text-[#94a3b8]">
+                        No cast or set sheets added yet.
+                      </p>
+                    ) : (
+                      assets.map((a) => (
+                        <div
+                          key={a.id}
+                          className="flex items-center justify-between rounded-lg border border-[rgba(148,179,224,0.12)] bg-[#050811]/70 px-2.5 py-1.5 text-[11px]"
                         >
-                          <Heart className="h-3 w-3" />
-                        </button>
+                          <span className="truncate text-[#e2e8f0]">
+                            {a.label}
+                          </span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {a.isLocked ? (
+                              <Lock className="h-3 w-3 text-[#34d399]" />
+                            ) : (
+                              <ImageIcon className="h-3 w-3 text-[#94a3b8]" />
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => toggleLiked(a.id)}
+                              className={cn(
+                                "text-[#94a3b8] hover:text-blue-300",
+                                likedIds.includes(a.id) && "text-blue-400"
+                              )}
+                            >
+                              <Heart className="h-3 w-3" />
+                            </button>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </TabsContent>
+
+                  <TabsContent value="uploads" className="space-y-1.5 pt-2">
+                    {project?.sourceText ? (
+                      <div className="rounded-lg border border-[rgba(148,179,224,0.12)] bg-[#050811]/70 px-2.5 py-2 text-[11px] text-[#cbd5e1]">
+                        <div className="font-medium text-[#f1f5f9]">
+                          {project.title} (Script)
+                        </div>
+                        <div className="font-mono text-[10px] text-[#94a3b8]">
+                          {project.sourceText.trim().split(/\s+/).length} words
+                        </div>
                       </div>
-                    </div>
-                  ))
-                )}
-              </TabsContent>
+                    ) : (
+                      <p className="py-3 text-center text-[11px] text-[#94a3b8]">
+                        No uploaded files yet.
+                      </p>
+                    )}
+                  </TabsContent>
 
-              <TabsContent value="uploads" className="space-y-1.5 pt-2">
-                {project?.sourceText ? (
-                  <div className="rounded-lg border border-[rgba(148,179,224,0.12)] bg-[#050811]/70 px-2.5 py-2 text-[11px] text-[#cbd5e1]">
-                    <div className="font-medium text-[#f1f5f9]">
-                      {project.title} (Script)
-                    </div>
-                    <div className="font-mono text-[10px] text-[#94a3b8]">
-                      {project.sourceText.trim().split(/\s+/).length} words
-                    </div>
-                  </div>
-                ) : (
-                  <p className="py-3 text-center text-[11px] text-[#94a3b8]">
-                    No uploaded files yet.
-                  </p>
-                )}
-              </TabsContent>
+                  <TabsContent value="generations" className="space-y-1.5 pt-2">
+                    {generatedItems.length === 0 ? (
+                      <p className="py-3 text-center text-[11px] text-[#94a3b8]">
+                        No media rendered to local vault yet.
+                      </p>
+                    ) : (
+                      generatedItems.map((item) => (
+                        <div
+                          key={item.id}
+                          className="flex items-center justify-between gap-2 rounded-lg border border-[rgba(148,179,224,0.12)] bg-[#050811]/70 px-2.5 py-1.5 text-[11px]"
+                        >
+                          <span className="truncate text-[#e2e8f0]">
+                            <span className="mr-1.5 font-mono text-[10px] text-blue-300">
+                              [{item.kind}]
+                            </span>
+                            {item.label}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => toggleLiked(item.id)}
+                            className={cn(
+                              "text-[#94a3b8] hover:text-blue-300 shrink-0",
+                              likedIds.includes(item.id) && "text-blue-400"
+                            )}
+                          >
+                            <Heart className="h-3 w-3" />
+                          </button>
+                        </div>
+                      ))
+                    )}
+                  </TabsContent>
 
-              <TabsContent value="generations" className="space-y-1.5 pt-2">
-                {generatedItems.length === 0 ? (
-                  <p className="py-3 text-center text-[11px] text-[#94a3b8]">
-                    No media rendered to local vault yet.
-                  </p>
-                ) : (
-                  generatedItems.map((item) => (
-                    <div
-                      key={item.id}
-                      className="flex items-center justify-between gap-2 rounded-lg border border-[rgba(148,179,224,0.12)] bg-[#050811]/70 px-2.5 py-1.5 text-[11px]"
-                    >
-                      <span className="truncate text-[#e2e8f0]">
-                        <span className="mr-1.5 font-mono text-[10px] text-blue-300">
-                          [{item.kind}]
-                        </span>
-                        {item.label}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => toggleLiked(item.id)}
-                        className={cn(
-                          "text-[#94a3b8] hover:text-blue-300 shrink-0",
-                          likedIds.includes(item.id) && "text-blue-400"
-                        )}
-                      >
-                        <Heart className="h-3 w-3" />
-                      </button>
-                    </div>
-                  ))
-                )}
-              </TabsContent>
-
-              <TabsContent value="liked" className="space-y-1.5 pt-2">
-                {likedItems.length === 0 ? (
-                  <p className="py-3 text-center text-[11px] text-[#94a3b8]">
-                    Click the heart icon on any asset or generation to pin it
-                    here.
-                  </p>
-                ) : (
-                  likedItems.map((item) => (
-                    <div
-                      key={item.id}
-                      className="rounded-lg border border-[rgba(147,197,253,0.3)] bg-blue-500/10 px-2.5 py-1.5 text-[11px] text-[#f1f5f9]"
-                    >
-                      {item.label}
-                    </div>
-                  ))
-                )}
-              </TabsContent>
-            </Tabs>
-          </div>
-        )}
+                  <TabsContent value="liked" className="space-y-1.5 pt-2">
+                    {likedItems.length === 0 ? (
+                      <p className="py-3 text-center text-[11px] text-[#94a3b8]">
+                        Click the heart icon on any asset or generation to pin
+                        it here.
+                      </p>
+                    ) : (
+                      likedItems.map((item) => (
+                        <div
+                          key={item.id}
+                          className="rounded-lg border border-[rgba(147,197,253,0.3)] bg-blue-500/10 px-2.5 py-1.5 text-[11px] text-[#f1f5f9]"
+                        >
+                          {item.label}
+                        </div>
+                      ))
+                    )}
+                  </TabsContent>
+                </Tabs>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
 
       {/* Chat Input */}
@@ -458,14 +498,15 @@ export function RightSidebar({
           placeholder="Message Co-Director..."
           className="h-8 text-xs"
         />
-        <Button
+        <motion.button
           type="submit"
-          size="icon"
+          whileHover={{ y: -1 }}
+          whileTap={{ scale: 0.96 }}
           disabled={sendingChat || !input.trim()}
-          className="h-8 w-8 shrink-0 bg-[#e2e8f0] text-[#050811] hover:bg-white"
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-[#e2e8f0] text-[#050811] transition-colors hover:bg-white disabled:opacity-45"
         >
           <Send className="h-3.5 w-3.5" />
-        </Button>
+        </motion.button>
       </form>
     </aside>
   );

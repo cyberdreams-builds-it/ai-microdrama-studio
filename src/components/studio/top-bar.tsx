@@ -2,11 +2,12 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { motion } from "framer-motion";
 import {
   ArrowLeft,
-  ClipboardList,
   RotateCcw,
   Settings,
+  Wallet,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -64,8 +65,6 @@ interface TopBarProps {
   }) => Promise<void>;
   settingsOpen: boolean;
   setSettingsOpen: (open: boolean) => void;
-  onOpenContinuity: () => void;
-  hasEpisodes: boolean;
 }
 
 const STAGES: { id: StudioStage; label: string }[] = [
@@ -83,8 +82,6 @@ export function TopBar({
   onUpdateSettings,
   settingsOpen,
   setSettingsOpen,
-  onOpenContinuity,
-  hasEpisodes,
 }: TopBarProps) {
   const { activeProject, settings, apiKeysConfigured } = snapshot;
 
@@ -137,7 +134,7 @@ export function TopBar({
         <Link
           href="/"
           title="Back to Launch Screen"
-          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[rgba(148,179,224,0.16)] bg-[#050811]/70 px-2.5 text-xs font-medium text-[#94a3b8] transition-colors hover:border-[rgba(147,197,253,0.4)] hover:text-[#f1f5f9]"
+          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[rgba(148,179,224,0.16)] bg-[#050811]/70 px-2.5 text-xs font-medium text-[#94a3b8] transition-[transform,border-color,color] duration-150 hover:border-[rgba(147,197,253,0.4)] hover:text-[#f1f5f9] active:scale-[0.97]"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
           <span className="hidden sm:inline">Home</span>
@@ -154,34 +151,59 @@ export function TopBar({
             }
           }}
           aria-label="Project title"
-          className="h-8 min-w-0 w-full max-w-[14rem] truncate rounded-md border border-transparent bg-transparent px-2 text-sm font-semibold text-[#f1f5f9] transition-colors hover:border-[rgba(148,179,224,0.16)] hover:bg-[#050811]/50 focus:border-[rgba(147,197,253,0.45)] focus:bg-[#050811]/80 focus:outline-none"
+          className="h-8 min-w-[96px] w-full max-w-[14rem] truncate rounded-md border border-transparent bg-transparent px-2 text-sm font-semibold text-[#f1f5f9] transition-colors hover:border-[rgba(148,179,224,0.16)] hover:bg-[#050811]/50 focus:border-[rgba(147,197,253,0.45)] focus:bg-[#050811]/80 focus:outline-none"
         />
       </div>
 
-      {/* Center: Clean 4-Stage Stepper */}
+      {/* Center: Fluid 4-Stage Stepper with Gliding layoutId Pill & Sapphire Dot */}
       <nav
         aria-label="Production stages"
-        className="flex items-center gap-1 rounded-xl border border-[rgba(148,179,224,0.14)] bg-[#050811]/80 p-1"
+        className="flex items-center gap-1 rounded-xl border border-[rgba(148,179,224,0.14)] bg-[#050811]/85 p-1"
       >
         {STAGES.map((stage, idx) => {
           const isActive = activeStage === stage.id;
           return (
             <React.Fragment key={stage.id}>
-              <button
+              <motion.button
                 type="button"
+                whileTap={{ scale: 0.97 }}
                 onClick={() => onStageChange(stage.id)}
                 className={cn(
-                  "flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1 text-xs font-medium transition-[transform,background-color,color] duration-150 [transition-timing-function:var(--ease-out)] active:scale-[0.98]",
+                  "relative flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 lg:px-3.5 py-1.5 text-xs font-medium transition-colors duration-150",
                   isActive
-                    ? "bg-[#e2e8f0] text-[#050811] font-semibold shadow-xs"
+                    ? "text-[#f1f5f9] font-semibold"
                     : "text-[#94a3b8] hover:text-[#f1f5f9]"
                 )}
               >
-                <span className="font-mono text-[11px] tabular-nums opacity-75">
+                {isActive && (
+                  <motion.span
+                    layoutId="active-stage-pill"
+                    transition={{
+                      type: "spring",
+                      stiffness: 380,
+                      damping: 32,
+                      mass: 0.8,
+                    }}
+                    className="absolute inset-0 rounded-lg border border-[rgba(147,197,253,0.42)] bg-[rgba(30,52,96,0.62)] shadow-[0_0_20px_rgba(59,130,246,0.18)]"
+                  />
+                )}
+                <span className="relative z-10 font-mono text-[11px] tabular-nums opacity-75">
                   {stage.id}
                 </span>
-                <span>{stage.label}</span>
-              </button>
+                <span className="relative z-10">{stage.label}</span>
+                {isActive && (
+                  <motion.span
+                    layoutId="active-stage-dot"
+                    transition={{
+                      type: "spring",
+                      stiffness: 380,
+                      damping: 32,
+                      mass: 0.8,
+                    }}
+                    className="absolute -bottom-0.5 left-1/2 z-20 h-1 w-3 -translate-x-1/2 rounded-full bg-[#60a5fa] shadow-[0_0_8px_#60a5fa]"
+                  />
+                )}
+              </motion.button>
               {idx < STAGES.length - 1 && (
                 <span className="px-0.5 text-[10px] text-[#94a3b8]/35 select-none">
                   →
@@ -192,22 +214,12 @@ export function TopBar({
         })}
       </nav>
 
-      {/* Right: Continuity Slide-Over Trigger + Compact Spend Badge + Settings ⚙ */}
-      <div className="flex items-center gap-2">
-        {hasEpisodes && (
-          <button
-            type="button"
-            onClick={onOpenContinuity}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[rgba(148,179,224,0.16)] bg-[#050811]/60 px-2.5 text-xs font-medium text-[#94a3b8] transition-colors hover:border-[rgba(147,197,253,0.4)] hover:text-[#f1f5f9]"
-            title="Open Continuity Ledger Drawer"
-          >
-            <ClipboardList className="h-3.5 w-3.5 text-blue-400" />
-            <span className="hidden lg:inline">Continuity</span>
-          </button>
-        )}
-
-        <button
+      {/* Right: Compact [Wallet / Spend: $0.00 / $5.00] Badge + [Settings ⚙] */}
+      <div className="flex flex-1 items-center justify-end gap-2">
+        <motion.button
           type="button"
+          whileHover={{ y: -1 }}
+          whileTap={{ scale: 0.97 }}
           onClick={() => setSettingsOpen(true)}
           className={cn(
             "inline-flex h-8 items-center gap-2 whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium tabular-nums transition-colors",
@@ -216,17 +228,17 @@ export function TopBar({
               : "border-[rgba(148,179,224,0.16)] bg-[#050811]/70 text-[#e2e8f0] hover:border-[rgba(147,197,253,0.4)]"
           )}
         >
-          <span
+          <Wallet
             className={cn(
-              "h-2 w-2 rounded-full",
-              isAtCap ? "bg-rose-400" : "bg-[#34d399]"
+              "h-3.5 w-3.5",
+              isAtCap ? "text-rose-400" : "text-[#34d399]"
             )}
           />
           <span className="font-mono text-[11px]">
             Spend: {formatUsd(settings.currentSessionSpendUsd)} /{" "}
             {formatUsd(settings.maxSessionSpendUsd)}
           </span>
-        </button>
+        </motion.button>
 
         <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
           <DialogTrigger asChild>
@@ -240,7 +252,7 @@ export function TopBar({
             </Button>
           </DialogTrigger>
 
-          <DialogContent className="max-w-lg border-[rgba(148,179,224,0.2)] bg-[#0b1120] text-[#f1f5f9]">
+          <DialogContent className="max-w-lg border-[rgba(148,179,224,0.22)] bg-[rgba(11,17,32,0.92)] text-[#f1f5f9] backdrop-blur-2xl">
             <DialogHeader>
               <DialogTitle>Studio Settings &amp; Spend Guard</DialogTitle>
               <DialogDescription className="text-[#94a3b8]">
@@ -250,7 +262,6 @@ export function TopBar({
             </DialogHeader>
 
             <div className="space-y-4 pt-2">
-              {/* Project Defaults Grid */}
               {activeProject && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="space-y-1.5">

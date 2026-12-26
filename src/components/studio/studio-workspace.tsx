@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import { Loader2, ShieldAlert, Sparkles, X } from "lucide-react";
 import { ContinuityDrawer } from "@/components/studio/continuity-drawer";
 import { LeftSidebar } from "@/components/studio/left-sidebar";
@@ -31,6 +32,24 @@ import type {
   StudioStage,
 } from "@/types/studio";
 
+const stageTransitionVariants = {
+  enter: (direction: number) => ({
+    x: direction >= 0 ? 24 : -24,
+    opacity: 0,
+    scale: 0.99,
+  }),
+  center: {
+    x: 0,
+    opacity: 1,
+    scale: 1,
+  },
+  exit: (direction: number) => ({
+    x: direction >= 0 ? -24 : 24,
+    opacity: 0,
+    scale: 0.99,
+  }),
+};
+
 export function StudioWorkspace({
   initialSnapshot,
 }: {
@@ -38,7 +57,24 @@ export function StudioWorkspace({
 }) {
   const [snapshot, setSnapshot] =
     React.useState<StudioSnapshot>(initialSnapshot);
-  const [activeStage, setActiveStage] = React.useState<StudioStage>(1);
+  const [stageNav, setStageNav] = React.useState<{
+    stage: StudioStage;
+    direction: 1 | -1;
+  }>({ stage: 1, direction: 1 });
+
+  const activeStage = stageNav.stage;
+  const stageDirection = stageNav.direction;
+
+  const navigateToStage = React.useCallback((nextStage: StudioStage) => {
+    setStageNav((prev) => {
+      if (prev.stage === nextStage) return prev;
+      return {
+        stage: nextStage,
+        direction: nextStage > prev.stage ? 1 : -1,
+      };
+    });
+  }, []);
+
   const [activeEpisodeId, setActiveEpisodeId] = React.useState<string | null>(
     initialSnapshot.episodes[0]?.id ?? null
   );
@@ -59,7 +95,7 @@ export function StudioWorkspace({
       id: "welcome",
       role: "assistant",
       content:
-        "Co-Director ready (Engine 1 v3.0).\n\nPaste or upload your script on Stage 1 and click Analyze Script when you are ready to map episodes.",
+        "Co-Director ready (Engine 1 v3.0).\n\nPaste or upload your script on Stage 1 and click Analyze Script with Co-Director when you are ready to map episodes.",
     },
   ]);
 
@@ -70,18 +106,21 @@ export function StudioWorkspace({
     }, 3000);
   }, []);
 
-  const refreshStudio = React.useCallback(async (projectId?: string) => {
-    const pid = projectId ?? snapshot.activeProject?.id;
-    const query = pid ? `?projectId=${encodeURIComponent(pid)}` : "";
-    const res = await fetch(`/api/studio${query}`, { cache: "no-store" });
-    if (!res.ok) return;
-    const data = (await res.json()) as StudioSnapshot;
-    setSnapshot(data);
-    setActiveEpisodeId((prev) => {
-      if (prev && data.episodes.some((e) => e.id === prev)) return prev;
-      return data.episodes[0]?.id ?? null;
-    });
-  }, [snapshot.activeProject?.id]);
+  const refreshStudio = React.useCallback(
+    async (projectId?: string) => {
+      const pid = projectId ?? snapshot.activeProject?.id;
+      const query = pid ? `?projectId=${encodeURIComponent(pid)}` : "";
+      const res = await fetch(`/api/studio${query}`, { cache: "no-store" });
+      if (!res.ok) return;
+      const data = (await res.json()) as StudioSnapshot;
+      setSnapshot(data);
+      setActiveEpisodeId((prev) => {
+        if (prev && data.episodes.some((e) => e.id === prev)) return prev;
+        return data.episodes[0]?.id ?? null;
+      });
+    },
+    [snapshot.activeProject?.id]
+  );
 
   const handleApiError = React.useCallback(
     async (res: Response): Promise<boolean> => {
@@ -225,11 +264,11 @@ export function StudioWorkspace({
 
   return (
     <div className="flex h-dvh w-screen flex-col overflow-hidden bg-[#050811] text-[#f1f5f9]">
-      {/* Minimal Top Bar */}
+      {/* Minimal Top Bar with Gliding layoutId Stepper */}
       <TopBar
         snapshot={snapshot}
         activeStage={activeStage}
-        onStageChange={setActiveStage}
+        onStageChange={navigateToStage}
         onUpdateProjectDefaults={async (patch) => {
           if (!activeProject) return;
           const res = await fetch("/api/studio", {
@@ -256,46 +295,60 @@ export function StudioWorkspace({
         }}
         settingsOpen={settingsOpen}
         setSettingsOpen={setSettingsOpen}
-        onOpenContinuity={() => setContinuityOpen(true)}
-        hasEpisodes={snapshot.episodes.length > 0}
       />
 
       {/* Spend Guard Alert Banner */}
-      {spendAlert && (
-        <div className="flex items-center justify-between gap-3 border-b border-rose-500/35 bg-rose-950/75 px-4 py-2 text-xs text-rose-100">
-          <div className="flex items-center gap-2">
-            <ShieldAlert className="h-4 w-4 text-rose-400 shrink-0" />
-            <span>{spendAlert.message}</span>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <Button
-              size="sm"
-              variant="destructive"
-              className="h-7 text-xs"
-              onClick={() => setSettingsOpen(true)}
-            >
-              Open Spend Settings
-            </Button>
-            <button
-              type="button"
-              onClick={() => setSpendAlert(null)}
-              className="text-rose-300 hover:text-white"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
-      )}
+      <AnimatePresence>
+        {spendAlert && (
+          <motion.div
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            className="flex items-center justify-between gap-3 border-b border-rose-500/35 bg-rose-950/75 px-4 py-2 text-xs text-rose-100"
+          >
+            <div className="flex items-center gap-2">
+              <ShieldAlert className="h-4 w-4 text-rose-400 shrink-0" />
+              <span>{spendAlert.message}</span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <Button
+                size="sm"
+                variant="destructive"
+                className="h-7 text-xs"
+                onClick={() => setSettingsOpen(true)}
+              >
+                Open Spend Settings
+              </Button>
+              <button
+                type="button"
+                onClick={() => setSpendAlert(null)}
+                className="text-rose-300 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
-      {toastMessage && (
-        <div className="fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-full border border-[rgba(147,197,253,0.35)] bg-[#0b1120]/95 px-4 py-2 text-xs font-medium text-[#f1f5f9] shadow-2xl backdrop-blur-md">
-          {toastMessage}
-        </div>
-      )}
+      {/* Animated Toast Notification */}
+      <AnimatePresence>
+        {toastMessage && (
+          <motion.div
+            initial={{ opacity: 0, y: 12, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 10, scale: 0.96 }}
+            transition={{ type: "spring", stiffness: 360, damping: 28 }}
+            className="fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-full border border-[rgba(147,197,253,0.35)] bg-[#0b1120]/95 px-4 py-2 text-xs font-medium text-[#f1f5f9] shadow-2xl backdrop-blur-md"
+          >
+            {toastMessage}
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* 3-Column Decluttered Studio Body */}
       <div className="flex flex-1 min-h-0 overflow-hidden">
-        {/* Quiet Narrow Collapsible Left Sidebar */}
+        {/* Quiet Narrow Collapsible Left Sidebar with Bottom-Pinned Continuity Trigger */}
         <LeftSidebar
           episodes={snapshot.episodes}
           clips={snapshot.clips}
@@ -303,225 +356,252 @@ export function StudioWorkspace({
           activeEpisodeId={activeEpisode?.id ?? null}
           onSelectEpisode={(epId) => {
             setActiveEpisodeId(epId);
-            setActiveStage(3);
+            navigateToStage(3);
           }}
           onCreateEpisode={handleCreateEpisode}
-          onJumpToStage={setActiveStage}
+          onJumpToStage={navigateToStage}
+          onOpenContinuity={() => setContinuityOpen(true)}
         />
 
-        {/* Spacious Center Stage Canvas */}
-        <main className="flex-1 min-w-0 overflow-y-auto bg-[#050811]">
+        {/* Spacious Center Stage Canvas with Directional Spring Transitions */}
+        <main className="smooth-scroll relative flex-1 min-w-0 overflow-x-hidden overflow-y-auto bg-[#050811]">
           {!activeProject ? (
             <div className="flex h-full items-center justify-center text-xs text-[#94a3b8]">
               Project not found.
             </div>
-          ) : activeStage === 1 ? (
-            <Stage1Script
-              project={activeProject}
-              onSaveProject={async (patch) => {
-                const res = await fetch("/api/studio", {
-                  method: "PATCH",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({
-                    project: { id: activeProject.id, ...patch },
-                  }),
-                });
-                if (!(await handleApiError(res))) {
-                  await refreshStudio(activeProject.id);
-                }
-              }}
-              onAnalyzeScript={async (sourceText) => {
-                const res = await fetch("/api/analyze", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({
-                    projectId: activeProject.id,
-                    sourceText,
-                    model: selectedModel,
-                  }),
-                });
-                if (await handleApiError(res)) return null;
-                const data = (await res.json()) as { auditMd: string };
-                await refreshStudio(activeProject.id);
-                showToast("Script analyzed and episodes mapped");
-                return data.auditMd;
-              }}
-              onAdvanceStage={setActiveStage}
-            />
-          ) : activeStage === 2 ? (
-            <Stage2Assets
-              project={activeProject}
-              assets={snapshot.assets}
-              onSavePalette={async (paletteJson) => {
-                const res = await fetch("/api/studio", {
-                  method: "PATCH",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({
-                    project: { id: activeProject.id, paletteJson },
-                  }),
-                });
-                if (!(await handleApiError(res))) {
-                  await refreshStudio(activeProject.id);
-                }
-              }}
-              onCreateAsset={async (payload) => {
-                const res = await fetch("/api/assets", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({
-                    projectId: activeProject.id,
-                    ...payload,
-                  }),
-                });
-                if (!(await handleApiError(res))) {
-                  await refreshStudio(activeProject.id);
-                  showToast(`Added "${payload.label}"`);
-                }
-              }}
-              onUpdateAsset={async (id, patch, confirmMeta) => {
-                await runWithOptionalConfirm(async () => {
-                  const res = await fetch("/api/assets", {
-                    method: "PATCH",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ id, ...patch }),
-                  });
-                  if (!(await handleApiError(res))) {
-                    await refreshStudio(activeProject.id);
-                    if (patch.action === "generate") {
-                      showToast("Reference sheet saved to Local Media Vault");
-                    }
-                  }
-                }, confirmMeta);
-              }}
-              onDeleteAsset={async (id) => {
-                const res = await fetch(
-                  `/api/assets?id=${encodeURIComponent(id)}`,
-                  { method: "DELETE" }
-                );
-                if (!(await handleApiError(res))) {
-                  await refreshStudio(activeProject.id);
-                }
-              }}
-              onAdvanceStage={setActiveStage}
-            />
-          ) : activeStage === 3 ? (
-            <Stage3Clips
-              project={activeProject}
-              episode={activeEpisode}
-              assets={snapshot.assets}
-              clips={snapshot.clips}
-              defaultQueueTier={
-                (snapshot.settings.defaultQueueTier as QueueTier) || "vip"
-              }
-              onCreateEpisode={handleCreateEpisode}
-              onUpdateEpisodeScript={async (episodeId, scriptMd) => {
-                const res = await fetch("/api/episodes", {
-                  method: "PATCH",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ id: episodeId, scriptMd }),
-                });
-                if (!(await handleApiError(res))) {
-                  await refreshStudio(activeProject.id);
-                  showToast("Episode script saved");
-                }
-              }}
-              onCreateClip={async (payload) => {
-                const res = await fetch("/api/clips", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify(payload),
-                });
-                if (!(await handleApiError(res))) {
-                  await refreshStudio(activeProject.id);
-                  showToast(`Added Clip ${payload.sceneCode}`);
-                }
-              }}
-              onUpdateClip={async (id, patch, confirmMeta) => {
-                await runWithOptionalConfirm(async () => {
-                  const res = await fetch("/api/clips", {
-                    method: "PATCH",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ id, ...patch }),
-                  });
-                  if (!(await handleApiError(res))) {
-                    await refreshStudio(activeProject.id);
-                    if (patch.action === "generate") {
-                      showToast(
-                        "Clip rendered + CONT end-frame extracted via FFmpeg"
-                      );
-                    } else if (patch.action === "extract_last_frame") {
-                      showToast("Extracted CONT end-frame (.png)");
-                    }
-                  }
-                }, confirmMeta);
-              }}
-              onDeleteClip={async (id) => {
-                const res = await fetch(
-                  `/api/clips?id=${encodeURIComponent(id)}`,
-                  { method: "DELETE" }
-                );
-                if (!(await handleApiError(res))) {
-                  await refreshStudio(activeProject.id);
-                }
-              }}
-              onAdvanceStage={setActiveStage}
-            />
           ) : (
-            <Stage4Edit
-              episode={activeEpisode}
-              clips={snapshot.clips}
-              audioTracks={snapshot.audioTracks}
-              onCreateAudioTrack={async (payload) => {
-                const res = await fetch("/api/audio", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify(payload),
-                });
-                if (!(await handleApiError(res))) {
-                  await refreshStudio(activeProject.id);
-                  showToast(`Added ${payload.trackType} track`);
-                }
-              }}
-              onUpdateAudioTrack={async (id, patch, confirmMeta) => {
-                await runWithOptionalConfirm(async () => {
-                  const res = await fetch("/api/audio", {
-                    method: "PATCH",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ id, ...patch }),
-                  });
-                  if (!(await handleApiError(res))) {
-                    await refreshStudio(activeProject.id);
-                    if (patch.action === "generate") {
-                      showToast("Kie.ai audio saved to Local Media Vault");
+            <AnimatePresence mode="wait" custom={stageDirection}>
+              <motion.div
+                key={activeStage}
+                custom={stageDirection}
+                variants={stageTransitionVariants}
+                initial="enter"
+                animate="center"
+                exit="exit"
+                transition={{
+                  type: "spring",
+                  stiffness: 320,
+                  damping: 30,
+                  mass: 0.8,
+                }}
+                className="min-h-full w-full"
+              >
+                {activeStage === 1 ? (
+                  <Stage1Script
+                    project={activeProject}
+                    onSaveProject={async (patch) => {
+                      const res = await fetch("/api/studio", {
+                        method: "PATCH",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                          project: { id: activeProject.id, ...patch },
+                        }),
+                      });
+                      if (!(await handleApiError(res))) {
+                        await refreshStudio(activeProject.id);
+                      }
+                    }}
+                    onAnalyzeScript={async (sourceText) => {
+                      const res = await fetch("/api/analyze", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                          projectId: activeProject.id,
+                          sourceText,
+                          model: selectedModel,
+                        }),
+                      });
+                      if (await handleApiError(res)) return null;
+                      const data = (await res.json()) as { auditMd: string };
+                      await refreshStudio(activeProject.id);
+                      showToast("Script analyzed and episodes mapped");
+                      return data.auditMd;
+                    }}
+                    onAdvanceStage={navigateToStage}
+                  />
+                ) : activeStage === 2 ? (
+                  <Stage2Assets
+                    project={activeProject}
+                    assets={snapshot.assets}
+                    onSavePalette={async (paletteJson) => {
+                      const res = await fetch("/api/studio", {
+                        method: "PATCH",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                          project: { id: activeProject.id, paletteJson },
+                        }),
+                      });
+                      if (!(await handleApiError(res))) {
+                        await refreshStudio(activeProject.id);
+                      }
+                    }}
+                    onCreateAsset={async (payload) => {
+                      const res = await fetch("/api/assets", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                          projectId: activeProject.id,
+                          ...payload,
+                        }),
+                      });
+                      if (!(await handleApiError(res))) {
+                        await refreshStudio(activeProject.id);
+                        showToast(`Added "${payload.label}"`);
+                      }
+                    }}
+                    onUpdateAsset={async (id, patch, confirmMeta) => {
+                      await runWithOptionalConfirm(async () => {
+                        const res = await fetch("/api/assets", {
+                          method: "PATCH",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({ id, ...patch }),
+                        });
+                        if (!(await handleApiError(res))) {
+                          await refreshStudio(activeProject.id);
+                          if (patch.action === "generate") {
+                            showToast(
+                              "Reference sheet saved to Local Media Vault"
+                            );
+                          }
+                        }
+                      }, confirmMeta);
+                    }}
+                    onDeleteAsset={async (id) => {
+                      const res = await fetch(
+                        `/api/assets?id=${encodeURIComponent(id)}`,
+                        { method: "DELETE" }
+                      );
+                      if (!(await handleApiError(res))) {
+                        await refreshStudio(activeProject.id);
+                      }
+                    }}
+                    onAdvanceStage={navigateToStage}
+                  />
+                ) : activeStage === 3 ? (
+                  <Stage3Clips
+                    project={activeProject}
+                    episode={activeEpisode}
+                    assets={snapshot.assets}
+                    clips={snapshot.clips}
+                    defaultQueueTier={
+                      (snapshot.settings.defaultQueueTier as QueueTier) || "vip"
                     }
-                  }
-                }, confirmMeta);
-              }}
-              onDeleteAudioTrack={async (id) => {
-                const res = await fetch(
-                  `/api/audio?id=${encodeURIComponent(id)}`,
-                  { method: "DELETE" }
-                );
-                if (!(await handleApiError(res))) {
-                  await refreshStudio(activeProject.id);
-                }
-              }}
-              onExportRoughCut={async (episodeId, duckingDb) => {
-                const res = await fetch("/api/audio", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({
-                    action: "export_rough_cut",
-                    episodeId,
-                    duckingDb,
-                  }),
-                });
-                if (await handleApiError(res)) return null;
-                const data = (await res.json()) as { roughCutPath: string };
-                showToast("Exported rough-cut MP4");
-                return data.roughCutPath;
-              }}
-            />
+                    onCreateEpisode={handleCreateEpisode}
+                    onUpdateEpisodeScript={async (episodeId, scriptMd) => {
+                      const res = await fetch("/api/episodes", {
+                        method: "PATCH",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ id: episodeId, scriptMd }),
+                      });
+                      if (!(await handleApiError(res))) {
+                        await refreshStudio(activeProject.id);
+                        showToast("Episode script saved");
+                      }
+                    }}
+                    onCreateClip={async (payload) => {
+                      const res = await fetch("/api/clips", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify(payload),
+                      });
+                      if (!(await handleApiError(res))) {
+                        await refreshStudio(activeProject.id);
+                        showToast(`Added Clip ${payload.sceneCode}`);
+                      }
+                    }}
+                    onUpdateClip={async (id, patch, confirmMeta) => {
+                      await runWithOptionalConfirm(async () => {
+                        const res = await fetch("/api/clips", {
+                          method: "PATCH",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({ id, ...patch }),
+                        });
+                        if (!(await handleApiError(res))) {
+                          await refreshStudio(activeProject.id);
+                          if (patch.action === "generate") {
+                            showToast(
+                              "Clip rendered + CONT end-frame extracted via FFmpeg"
+                            );
+                          } else if (patch.action === "extract_last_frame") {
+                            showToast("Extracted CONT end-frame (.png)");
+                          }
+                        }
+                      }, confirmMeta);
+                    }}
+                    onDeleteClip={async (id) => {
+                      const res = await fetch(
+                        `/api/clips?id=${encodeURIComponent(id)}`,
+                        { method: "DELETE" }
+                      );
+                      if (!(await handleApiError(res))) {
+                        await refreshStudio(activeProject.id);
+                      }
+                    }}
+                    onAdvanceStage={navigateToStage}
+                  />
+                ) : (
+                  <Stage4Edit
+                    episode={activeEpisode}
+                    clips={snapshot.clips}
+                    audioTracks={snapshot.audioTracks}
+                    onCreateAudioTrack={async (payload) => {
+                      const res = await fetch("/api/audio", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify(payload),
+                      });
+                      if (!(await handleApiError(res))) {
+                        await refreshStudio(activeProject.id);
+                        showToast(`Added ${payload.trackType} track`);
+                      }
+                    }}
+                    onUpdateAudioTrack={async (id, patch, confirmMeta) => {
+                      await runWithOptionalConfirm(async () => {
+                        const res = await fetch("/api/audio", {
+                          method: "PATCH",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({ id, ...patch }),
+                        });
+                        if (!(await handleApiError(res))) {
+                          await refreshStudio(activeProject.id);
+                          if (patch.action === "generate") {
+                            showToast(
+                              "Kie.ai audio saved to Local Media Vault"
+                            );
+                          }
+                        }
+                      }, confirmMeta);
+                    }}
+                    onDeleteAudioTrack={async (id) => {
+                      const res = await fetch(
+                        `/api/audio?id=${encodeURIComponent(id)}`,
+                        { method: "DELETE" }
+                      );
+                      if (!(await handleApiError(res))) {
+                        await refreshStudio(activeProject.id);
+                      }
+                    }}
+                    onExportRoughCut={async (episodeId, duckingDb) => {
+                      const res = await fetch("/api/audio", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                          action: "export_rough_cut",
+                          episodeId,
+                          duckingDb,
+                        }),
+                      });
+                      if (await handleApiError(res)) return null;
+                      const data = (await res.json()) as {
+                        roughCutPath: string;
+                      };
+                      showToast("Exported rough-cut MP4");
+                      return data.roughCutPath;
+                    }}
+                  />
+                )}
+              </motion.div>
+            </AnimatePresence>
           )}
         </main>
 
@@ -598,7 +678,7 @@ export function StudioWorkspace({
         />
       </div>
 
-      {/* Slide-Over Continuity Ledger Drawer */}
+      {/* Animated Slide-Over Continuity Ledger Drawer */}
       <ContinuityDrawer
         open={continuityOpen}
         onClose={() => setContinuityOpen(false)}
@@ -629,7 +709,7 @@ export function StudioWorkspace({
           if (!open && !confirmBusy) setPendingConfirm(null);
         }}
       >
-        <DialogContent className="max-w-md border-[rgba(148,179,224,0.2)] bg-[#0b1120] text-[#f1f5f9]">
+        <DialogContent className="max-w-md border-[rgba(148,179,224,0.22)] bg-[rgba(11,17,32,0.92)] text-[#f1f5f9] backdrop-blur-2xl">
           <DialogHeader>
             <DialogTitle>Confirm Paid Generation</DialogTitle>
             <DialogDescription className="text-[#94a3b8]">

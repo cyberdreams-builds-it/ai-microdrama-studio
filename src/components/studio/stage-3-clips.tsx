@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { motion } from "framer-motion";
 import {
   ArrowLeftRight,
   ArrowRight,
@@ -92,6 +93,24 @@ const STATUS_PIPELINE = [
   { id: "upscaled", label: "Upscale" },
 ] as const;
 
+const clipListStagger = {
+  hidden: { opacity: 0 },
+  show: {
+    opacity: 1,
+    transition: { staggerChildren: 0.04 },
+  },
+};
+
+const clipItemVariants = {
+  hidden: { opacity: 0, y: 10, scale: 0.99 },
+  show: {
+    opacity: 1,
+    y: 0,
+    scale: 1,
+    transition: { type: "spring" as const, stiffness: 320, damping: 28 },
+  },
+};
+
 export function Stage3Clips({
   project,
   episode,
@@ -127,14 +146,16 @@ export function Stage3Clips({
           <Button variant="outline" size="sm" onClick={() => onAdvanceStage(1)}>
             Go to Script
           </Button>
-          <Button
-            size="sm"
+          <motion.button
+            type="button"
+            whileHover={{ y: -1 }}
+            whileTap={{ scale: 0.97 }}
             onClick={onCreateEpisode}
-            className="bg-[#e2e8f0] text-[#050811] hover:bg-white"
+            className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[#e2e8f0] px-3 text-xs font-semibold text-[#050811] hover:bg-white"
           >
             <Plus className="h-3.5 w-3.5" />
-            Create Episode 1
-          </Button>
+            <span>Create Episode 1</span>
+          </motion.button>
         </div>
       </div>
     );
@@ -200,14 +221,16 @@ export function Stage3Clips({
             New Clip
           </Button>
 
-          <Button
-            size="sm"
+          <motion.button
+            type="button"
+            whileHover={{ y: -1 }}
+            whileTap={{ scale: 0.97 }}
             onClick={() => onAdvanceStage(4)}
-            className="bg-[#e2e8f0] text-[#050811] hover:bg-white"
+            className="inline-flex h-7 items-center gap-1.5 rounded-md bg-[#e2e8f0] px-3 text-[11px] font-semibold text-[#050811] hover:bg-white"
           >
-            Edit &amp; Score
+            <span>Edit &amp; Score</span>
             <ArrowRight className="h-3.5 w-3.5" />
-          </Button>
+          </motion.button>
         </div>
       </div>
 
@@ -236,7 +259,7 @@ export function Stage3Clips({
         </div>
       )}
 
-      {/* Clips List */}
+      {/* Staggered Clips List */}
       {epClips.length === 0 ? (
         <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[rgba(148,179,224,0.2)] bg-[#0b1120]/60 px-6 py-16 text-center">
           <Film className="h-8 w-8 text-[#94a3b8]/60" />
@@ -247,17 +270,25 @@ export function Stage3Clips({
             Add your opening R2V establishing clip, then chain CONT or I2V
             shots.
           </p>
-          <Button
-            size="sm"
-            className="mt-5 bg-[#e2e8f0] text-[#050811] hover:bg-white"
+          <motion.button
+            type="button"
+            whileHover={{ y: -1 }}
+            whileTap={{ scale: 0.97 }}
+            className="mt-5 inline-flex h-8 items-center gap-1.5 rounded-md bg-[#e2e8f0] px-4 text-xs font-semibold text-[#050811] hover:bg-white"
             onClick={() => void handleAddClip("R2V")}
           >
             <Plus className="h-3.5 w-3.5" />
-            Add Clip 1 (R2V)
-          </Button>
+            <span>Add Clip 1 (R2V)</span>
+          </motion.button>
         </div>
       ) : (
-        <div className="space-y-4">
+        <motion.div
+          key={episode.id}
+          variants={clipListStagger}
+          initial="hidden"
+          animate="show"
+          className="space-y-4"
+        >
           {epClips.map((clip) => (
             <ClipCard
               key={clip.id}
@@ -267,7 +298,7 @@ export function Stage3Clips({
               onDelete={onDeleteClip}
             />
           ))}
-        </div>
+        </motion.div>
       )}
     </div>
   );
@@ -371,7 +402,11 @@ function ClipCard({
   };
 
   return (
-    <div className="rounded-2xl border border-[rgba(148,179,224,0.14)] bg-[#0b1120] p-5 space-y-4">
+    <motion.div
+      variants={clipItemVariants}
+      whileHover={{ y: -1 }}
+      className="rounded-2xl border border-[rgba(148,179,224,0.14)] bg-[#0b1120] p-5 space-y-4 transition-colors hover:border-[rgba(147,197,253,0.28)]"
+    >
       {/* Top Row: Clip ID + Router Badge + Per-Clip Model/VIP/Ratio Overrides + QC Stepper */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -538,9 +573,10 @@ function ClipCard({
           {assets.map((asset) => {
             const attached = attachedIds.includes(asset.id);
             return (
-              <button
+              <motion.button
                 key={asset.id}
                 type="button"
+                whileTap={{ scale: 0.96 }}
                 onClick={() => void toggleAttachment(asset.id)}
                 className={cn(
                   "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors",
@@ -551,7 +587,7 @@ function ClipCard({
               >
                 {attached && <Check className="h-3 w-3 text-blue-300" />}
                 {asset.label}
-              </button>
+              </motion.button>
             );
           })}
         </div>
@@ -590,10 +626,10 @@ function ClipCard({
         )}
       </div>
 
-      {/* Prompt Preview (Clean Progressive Disclosure) + Optional Local Video Monitor */}
+      {/* Prompt Preview + Optional Local Video Monitor */}
       <div className="space-y-3">
         <div className="rounded-xl border border-[rgba(148,179,224,0.12)] bg-[#050811]/75 p-3.5">
-          <div className="flex items-center justify-between mb-2">
+          <div className="mb-2 flex items-center justify-between">
             <button
               type="button"
               onClick={() => setPromptExpanded((v) => !v)}
@@ -638,7 +674,7 @@ function ClipCard({
               controls
               className="h-32 w-52 rounded-lg bg-black object-contain"
             />
-            <div className="flex flex-1 flex-col gap-2 min-w-[180px]">
+            <div className="flex min-w-[180px] flex-1 flex-col gap-2">
               <div className="flex items-center gap-2">
                 <Play className="h-3.5 w-3.5 text-[#34d399]" />
                 <span className="text-xs font-medium text-[#e2e8f0]">
@@ -700,20 +736,22 @@ function ClipCard({
           )}
         </Button>
 
-        <Button
-          size="sm"
+        <motion.button
+          type="button"
+          whileHover={{ y: -1 }}
+          whileTap={{ scale: 0.97 }}
           onClick={handleGenerate}
           disabled={busy}
-          className="bg-[#e2e8f0] text-[#050811] hover:bg-white"
+          className="inline-flex h-7 items-center gap-1.5 rounded-md bg-[#e2e8f0] px-3 text-[11px] font-semibold text-[#050811] transition-colors hover:bg-white disabled:opacity-50"
         >
           {busy ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
           ) : (
             <Sparkles className="h-3.5 w-3.5" />
           )}
-          Generate ({formatUsd(costUsd)})
-        </Button>
+          <span>Generate ({formatUsd(costUsd)})</span>
+        </motion.button>
       </div>
-    </div>
+    </motion.div>
   );
 }

@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
 import "@fontsource-variable/plus-jakarta-sans";
 import "@fontsource-variable/jetbrains-mono";
+import { MotionProvider } from "@/components/providers/motion-provider";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Microdrama Studio",
+  title: "AI Microdrama Studio",
   description:
     "Local-first AI Microdrama Studio (Next.js 15 + SQLite Drizzle + FFmpeg)",
 };
@@ -20,7 +21,7 @@ export default function RootLayout({
         suppressHydrationWarning
         className="min-h-screen bg-[#050811] font-sans text-[#f1f5f9] antialiased"
       >
-        {children}
+        <MotionProvider>{children}</MotionProvider>
       </body>
     </html>
   );
