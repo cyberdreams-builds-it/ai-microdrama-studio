@@ -3,32 +3,14 @@
 import * as React from "react";
 import {
   ArrowRight,
-  Bot,
   Check,
   FileUp,
-  Palette,
-  Save,
+  Loader2,
   Sparkles,
 } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { Textarea } from "@/components/ui/textarea";
 import type { ProjectRow } from "@/db/schema";
-import { IMAGE_MODELS, type ImageModelId } from "@/lib/adapters/types";
+import { cn } from "@/lib/utils";
 import type { StudioStage } from "@/types/studio";
 
 interface Stage1ScriptProps {
@@ -36,23 +18,24 @@ interface Stage1ScriptProps {
   onSaveProject: (patch: {
     sourceText?: string;
     auditMd?: string;
-    visualLook?: string;
-    defaultImageModel?: ImageModelId;
   }) => Promise<void>;
-  onAskCoDirectorAudit: (manuscriptSnippet: string) => void;
+  onAnalyzeScript: (sourceText: string) => Promise<string | null>;
   onAdvanceStage: (stage: StudioStage) => void;
 }
 
 export function Stage1Script({
   project,
   onSaveProject,
-  onAskCoDirectorAudit,
+  onAnalyzeScript,
   onAdvanceStage,
 }: Stage1ScriptProps) {
   const [sourceText, setSourceText] = React.useState(project.sourceText || "");
   const [auditMd, setAuditMd] = React.useState(project.auditMd || "");
-  const [saving, setSaving] = React.useState(false);
-  const [savedFlag, setSavedFlag] = React.useState(false);
+  const [activeTab, setActiveTab] = React.useState<"manuscript" | "audit">(
+    "manuscript"
+  );
+  const [analyzing, setAnalyzing] = React.useState(false);
+  const [savedNotice, setSavedNotice] = React.useState(false);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
 
   React.useEffect(() => {
@@ -60,253 +43,196 @@ export function Stage1Script({
     setAuditMd(project.auditMd || "");
   }, [project.id, project.sourceText, project.auditMd]);
 
+  const hasAudit = Boolean(auditMd.trim());
+
   const wordCount = React.useMemo(() => {
     const trimmed = sourceText.trim();
     return trimmed ? trimmed.split(/\s+/).length : 0;
   }, [sourceText]);
 
-  const estEpisodes = Math.max(1, Math.ceil(wordCount / 220));
-
-  const palette = React.useMemo(() => {
-    if (!project.paletteJson) return null;
-    try {
-      return JSON.parse(project.paletteJson) as {
-        dominant60?: string;
-        secondary30?: string;
-        accent10?: string;
-      };
-    } catch {
-      return null;
-    }
-  }, [project.paletteJson]);
-
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleUploadReplace = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const text = await file.text();
-    setSourceText(text);
-    await onSaveProject({ sourceText: text });
+    const formData = new FormData();
+    formData.append("file", file);
+    const res = await fetch("/api/parse-script", {
+      method: "POST",
+      body: formData,
+    });
+    if (!res.ok) return;
+    const parsed = (await res.json()) as { text?: string };
+    const nextText = parsed.text || "";
+    setSourceText(nextText);
+    await onSaveProject({ sourceText: nextText });
   };
 
-  const handleSaveAll = async () => {
-    setSaving(true);
+  const handleBlurSave = async () => {
+    if (sourceText !== (project.sourceText || "")) {
+      await onSaveProject({ sourceText });
+      setSavedNotice(true);
+      setTimeout(() => setSavedNotice(false), 1600);
+    }
+  };
+
+  const handleAnalyze = async () => {
+    if (!sourceText.trim()) return;
+    setAnalyzing(true);
     try {
-      await onSaveProject({ sourceText, auditMd });
-      setSavedFlag(true);
-      setTimeout(() => setSavedFlag(false), 1800);
+      const generatedAudit = await onAnalyzeScript(sourceText);
+      if (generatedAudit) {
+        setAuditMd(generatedAudit);
+        setActiveTab("audit");
+      }
     } finally {
-      setSaving(false);
+      setAnalyzing(false);
     }
   };
 
   return (
-    <div className="p-5 space-y-5 max-w-6xl mx-auto">
-      {/* Engine 1 Step 1 Quick-Pick Project Setup Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card/80 p-3.5">
-        <div className="space-y-0.5">
-          <div className="flex items-center gap-2">
-            <Badge variant="default">Stage 1 · Engine 1 v3.0</Badge>
-            <h1 className="text-sm font-semibold">
-              Manuscript Intake, Adaptation Audit &amp; Serialized Episode Map
-            </h1>
-          </div>
-          <p className="text-xs text-muted-foreground">
-            Upload or paste literary chapters, lock your visual look &amp;
-            reference-sheet image model, and approve the Step 2/3 Adaptation
-            Audit before casting.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Select
-            value={project.visualLook}
-            onValueChange={(val) => onSaveProject({ visualLook: val })}
-          >
-            <SelectTrigger className="w-[185px] h-8 text-xs">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="cinematic_film">
-                Cinematic Film Realism
-              </SelectItem>
-              <SelectItem value="raw_documentary">
-                Raw / Documentary Realism
-              </SelectItem>
-            </SelectContent>
-          </Select>
-
-          <Select
-            value={project.defaultImageModel}
-            onValueChange={(val) =>
-              onSaveProject({ defaultImageModel: val as ImageModelId })
-            }
-          >
-            <SelectTrigger className="w-[155px] h-8 text-xs">
-              <Sparkles className="h-3.5 w-3.5 text-primary shrink-0" />
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {IMAGE_MODELS.map((m) => (
-                <SelectItem key={m.id} value={m.id}>
-                  {m.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleSaveAll}
-            disabled={saving}
-          >
-            {savedFlag ? (
-              <>
-                <Check className="h-3.5 w-3.5 text-emerald-400" />
-                Saved
-              </>
-            ) : (
-              <>
-                <Save className="h-3.5 w-3.5" />
-                Save Changes
-              </>
-            )}
-          </Button>
-        </div>
-      </div>
-
-      {/* 60/30/10 Series Material & Kelvin Light Palette */}
-      {palette && (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          <div className="rounded-md border border-border bg-card/50 px-3 py-2">
-            <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-sky-300">
-              <Palette className="h-3 w-3" />
-              60% Dominant World
-            </div>
-            <div className="text-xs text-foreground/90 mt-1">
-              {palette.dominant60}
-            </div>
-          </div>
-          <div className="rounded-md border border-border bg-card/50 px-3 py-2">
-            <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-amber-300">
-              <Palette className="h-3 w-3" />
-              30% Secondary Practicals
-            </div>
-            <div className="text-xs text-foreground/90 mt-1">
-              {palette.secondary30}
-            </div>
-          </div>
-          <div className="rounded-md border border-border bg-card/50 px-3 py-2">
-            <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-primary">
-              <Palette className="h-3 w-3" />
-              10% Peak-Drama Accent
-            </div>
-            <div className="text-xs text-foreground/90 mt-1">
-              {palette.accent10}
-            </div>
+    <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-6 py-10">
+      {/* Top Pill Toggle — Appears ONLY after analysis has been run */}
+      {hasAudit && (
+        <div className="mb-6 flex justify-center">
+          <div className="inline-flex items-center rounded-full border border-[rgba(148,179,224,0.18)] bg-[#0b1120] p-1">
+            <button
+              type="button"
+              onClick={() => setActiveTab("manuscript")}
+              className={cn(
+                "rounded-full px-4 py-1.5 text-xs font-medium transition-colors",
+                activeTab === "manuscript"
+                  ? "bg-[#e2e8f0] text-[#050811] font-semibold"
+                  : "text-[#94a3b8] hover:text-[#f1f5f9]"
+              )}
+            >
+              Manuscript
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("audit")}
+              className={cn(
+                "rounded-full px-4 py-1.5 text-xs font-medium transition-colors",
+                activeTab === "audit"
+                  ? "bg-[#e2e8f0] text-[#050811] font-semibold"
+                  : "text-[#94a3b8] hover:text-[#f1f5f9]"
+              )}
+            >
+              Audit &amp; Episode Map
+            </button>
           </div>
         </div>
       )}
 
-      {/* Split Workspace: Source Manuscript (Left) + Literary Adaptation Audit & Episode Map (Right) */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <Card className="flex flex-col">
-          <CardHeader className="pb-3">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <CardTitle className="text-sm">
-                  Source Manuscript / Chapter Excerpt
-                </CardTitle>
-                <CardDescription>
-                  <span className="tabular-nums font-mono">{wordCount}</span>{" "}
-                  words · ~
-                  <span className="tabular-nums font-mono">{estEpisodes}</span>{" "}
-                  serialized 60s episodes
-                </CardDescription>
+      {activeTab === "manuscript" || !hasAudit ? (
+        <>
+          {/* Single Spacious Manuscript Canvas */}
+          <div className="flex flex-1 flex-col rounded-2xl border border-[rgba(148,179,224,0.14)] bg-[#0b1120] shadow-[0_20px_50px_rgba(2,6,23,0.45)]">
+            <div className="flex items-center justify-between border-b border-[rgba(148,179,224,0.1)] px-6 py-3.5">
+              <div className="flex items-center gap-3 text-xs text-[#94a3b8]">
+                <span>Manuscript Canvas</span>
+                <span className="font-mono text-[11px] tabular-nums">
+                  {wordCount} words
+                </span>
+                {savedNotice && (
+                  <span className="inline-flex items-center gap-1 text-[#34d399]">
+                    <Check className="h-3 w-3" />
+                    Saved
+                  </span>
+                )}
               </div>
-              <div className="flex items-center gap-1.5">
+
+              <div>
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept=".txt,.md"
+                  accept=".pdf,.docx,.fdx,.txt,.md"
                   className="hidden"
-                  onChange={handleFileUpload}
+                  onChange={handleUploadReplace}
                 />
-                <Button
-                  variant="outline"
-                  size="sm"
+                <button
+                  type="button"
                   onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs text-[#94a3b8] transition-colors hover:bg-[rgba(24,39,72,0.45)] hover:text-[#f1f5f9]"
                 >
                   <FileUp className="h-3.5 w-3.5" />
-                  Upload .txt/.md
-                </Button>
+                  Import File
+                </button>
               </div>
             </div>
-          </CardHeader>
-          <CardContent className="flex-1 flex flex-col gap-3">
-            <Textarea
+
+            <textarea
               value={sourceText}
               onChange={(e) => setSourceText(e.target.value)}
-              placeholder="Paste your chapter, multi-chapter excerpt, or scene prose here..."
-              className="min-h-[380px] flex-1 font-sans text-xs leading-relaxed resize-y"
+              onBlur={() => void handleBlurSave()}
+              placeholder="Paste or type your chapter, scene, or screenplay here..."
+              className="min-h-[460px] w-full flex-1 resize-none bg-transparent px-8 py-7 font-mono text-[13px] leading-[1.8] text-[#f1f5f9] placeholder:text-[#94a3b8]/55 focus:outline-none"
             />
-            <div className="flex items-center justify-between gap-2 pt-1">
-              <span className="text-[11px] text-muted-foreground">
-                Honest dialogue budget: ~65–90 spoken words per 60s episode
-              </span>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() =>
-                  onAskCoDirectorAudit(sourceText.slice(0, 2400))
-                }
-              >
-                <Bot className="h-3.5 w-3.5 text-primary" />
-                Run Step 2 Audit in Co-Director
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
+          </div>
 
-        <Card className="flex flex-col">
-          <CardHeader className="pb-3">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <CardTitle className="text-sm">
-                  Approved Adaptation Audit &amp; Episode Map
-                </CardTitle>
-                <CardDescription>
-                  Dramatic spine, 2–4 lead compression, prose-to-visual plan
-                  &amp; cliffhanger map
-                </CardDescription>
-              </div>
-              <Badge variant={auditMd.trim() ? "emerald" : "outline"}>
-                {auditMd.trim() ? "Gate 2 Ready" : "Pending Audit"}
-              </Badge>
+          {/* Single Centered Primary CTA */}
+          <div className="mt-7 flex justify-center">
+            <Button
+              size="lg"
+              disabled={analyzing || !sourceText.trim()}
+              onClick={handleAnalyze}
+              className="h-10 rounded-full bg-[#e2e8f0] px-7 text-xs font-semibold text-[#050811] hover:bg-white"
+            >
+              {analyzing ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Analyzing Script...
+                </>
+              ) : (
+                <>
+                  <Sparkles className="h-4 w-4" />
+                  Analyze Script
+                </>
+              )}
+            </Button>
+          </div>
+        </>
+      ) : (
+        <>
+          {/* Audit & Episode Map View (Shown only when toggled after analysis) */}
+          <div className="flex flex-1 flex-col rounded-2xl border border-[rgba(148,179,224,0.14)] bg-[#0b1120] shadow-[0_20px_50px_rgba(2,6,23,0.45)]">
+            <div className="flex items-center justify-between border-b border-[rgba(148,179,224,0.1)] px-6 py-3.5">
+              <span className="text-xs font-medium text-[#94a3b8]">
+                Adaptation Audit &amp; Serialized Episode Map
+              </span>
+              <button
+                type="button"
+                onClick={handleAnalyze}
+                disabled={analyzing}
+                className="text-xs text-blue-300 hover:text-blue-200"
+              >
+                {analyzing ? "Re-analyzing..." : "Re-run Analysis"}
+              </button>
             </div>
-          </CardHeader>
-          <CardContent className="flex-1 flex flex-col gap-3">
-            <Textarea
+
+            <textarea
               value={auditMd}
               onChange={(e) => setAuditMd(e.target.value)}
-              placeholder="Step 2 Literary Adaptation Audit & Step 3 Serialized Episode Map..."
-              className="min-h-[380px] flex-1 font-mono text-xs leading-relaxed resize-y"
+              onBlur={() => void onSaveProject({ auditMd })}
+              className="min-h-[460px] w-full flex-1 resize-none bg-transparent px-8 py-7 font-mono text-[13px] leading-[1.75] text-[#e2e8f0] focus:outline-none"
             />
-            <div className="flex items-center justify-end gap-2 pt-1">
-              <Button
-                size="sm"
-                onClick={async () => {
-                  await handleSaveAll();
-                  onAdvanceStage(2);
-                }}
-              >
-                Approve Audit → Cast &amp; Sets
-                <ArrowRight className="h-3.5 w-3.5" />
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
-      </div>
+          </div>
+
+          <div className="mt-7 flex justify-center">
+            <Button
+              size="lg"
+              onClick={async () => {
+                await onSaveProject({ auditMd });
+                onAdvanceStage(2);
+              }}
+              className="h-10 rounded-full bg-[#e2e8f0] px-7 text-xs font-semibold text-[#050811] hover:bg-white"
+            >
+              Continue to Cast &amp; Sets
+              <ArrowRight className="h-4 w-4" />
+            </Button>
+          </div>
+        </>
+      )}
     </div>
   );
 }

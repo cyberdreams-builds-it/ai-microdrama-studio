@@ -26,10 +26,9 @@ export async function GET(request: NextRequest) {
       .all();
 
     const requestedProjectId = request.nextUrl.searchParams.get("projectId");
-    const activeProject =
-      allProjects.find((p) => p.id === requestedProjectId) ??
-      allProjects[0] ??
-      null;
+    const activeProject = requestedProjectId
+      ? allProjects.find((p) => p.id === requestedProjectId) ?? null
+      : allProjects[0] ?? null;
 
     if (!activeProject) {
       return NextResponse.json({
@@ -40,7 +39,7 @@ export async function GET(request: NextRequest) {
           kie: isRealApiKey(process.env.KIE_API_KEY),
           higgsfield: isRealApiKey(process.env.HIGGSFIELD_API_KEY),
         },
-        projects: [],
+        projects: allProjects,
         activeProject: null,
         assets: [],
         episodes: [],
@@ -178,7 +177,7 @@ export async function POST(request: NextRequest) {
     db.insert(projects)
       .values({
         id: projectId,
-        title: body.title?.trim() || "Untitled Microdrama",
+        title: body.title?.trim() || "Untitled Script",
         engineMode: "engine_1_literary",
         defaultAspectRatio: body.defaultAspectRatio || "9:16",
         defaultImageModel: body.defaultImageModel || "nano_banana_3",
@@ -186,8 +185,8 @@ export async function POST(request: NextRequest) {
         visualLook: body.visualLook || "cinematic_film",
         paletteJson: JSON.stringify({
           dominant60: "Deep slate shadow & natural window falloff (5600K)",
-          secondary30: "Warm practical tungsten accents (3200K)",
-          accent10: "Hero wardrobe & specular catchlights",
+          secondary30: "Cool architectural steel & soft practicals (4000K)",
+          accent10: "Crisp specular catchlights & hero wardrobe contrast",
         }),
         sourceText: body.sourceText || "",
         auditMd: "",
@@ -195,24 +194,45 @@ export async function POST(request: NextRequest) {
       })
       .run();
 
-    db.insert(episodes)
-      .values({
-        id: `ep_${crypto.randomUUID().slice(0, 8)}`,
-        projectId,
-        episodeNumber: 1,
-        title: "Episode 1 — Cold Open",
-        scriptMd: "",
-        continuityLedgerJson: JSON.stringify({
-          timeOfDay: "TBD — Pending Step 2 Audit",
-          characters: [],
-        }),
-      })
-      .run();
-
     return NextResponse.json({ ok: true, projectId });
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Failed to create project";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
+export async function DELETE(request: NextRequest) {
+  try {
+    const projectId = request.nextUrl.searchParams.get("projectId");
+    if (!projectId) {
+      return NextResponse.json(
+        { error: "Missing projectId parameter" },
+        { status: 400 }
+      );
+    }
+
+    const projectEpisodes = db
+      .select()
+      .from(episodes)
+      .where(eq(episodes.projectId, projectId))
+      .all();
+
+    const epIds = projectEpisodes.map((e) => e.id);
+
+    if (epIds.length > 0) {
+      db.delete(clips).where(inArray(clips.episodeId, epIds)).run();
+      db.delete(audioTracks).where(inArray(audioTracks.episodeId, epIds)).run();
+    }
+
+    db.delete(episodes).where(eq(episodes.projectId, projectId)).run();
+    db.delete(assets).where(eq(assets.projectId, projectId)).run();
+    db.delete(projects).where(eq(projects.id, projectId)).run();
+
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : "Failed to delete project";
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }

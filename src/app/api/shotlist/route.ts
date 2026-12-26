@@ -56,14 +56,14 @@ export async function GET(request: NextRequest) {
 <meta charset="UTF-8" />
 <title>${escapeHtml(project?.title ?? "Microdrama")} — Ep ${ep.episodeNumber} Shotlist Board</title>
 <style>
-  body { background:#090a0f; color:#ebedf5; font-family:system-ui,-apple-system,sans-serif; margin:0; padding:32px; }
-  h1 { font-size:22px; margin:0 0 6px; color:#f5a623; }
-  .meta { font-size:13px; color:#8b92a8; margin-bottom:24px; }
-  .clip { background:#11141d; border:1px solid #222738; border-radius:10px; padding:18px; margin-bottom:16px; }
+  body { background:#050811; color:#f1f5f9; font-family:Inter,system-ui,-apple-system,sans-serif; margin:0; padding:32px; }
+  h1 { font-size:22px; margin:0 0 6px; color:#f1f5f9; }
+  .meta { font-size:13px; color:#94a3b8; margin-bottom:24px; }
+  .clip { background:#0b1120; border:1px solid rgba(148,179,224,0.16); border-radius:12px; padding:18px; margin-bottom:16px; }
   .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:10px; }
-  .badge { font-size:11px; font-weight:700; padding:3px 8px; border-radius:5px; background:#1e2436; color:#f5a623; }
-  .side { font-size:12px; color:#93c5fd; margin-bottom:8px; }
-  pre { background:#0b0d14; border:1px solid #1c2130; border-radius:8px; padding:12px; white-space:pre-wrap; font-size:12px; line-height:1.5; color:#d8dce8; }
+  .badge { font-size:11px; font-weight:600; padding:3px 8px; border-radius:6px; background:rgba(59,130,246,0.14); color:#93c5fd; border:1px solid rgba(147,197,253,0.3); }
+  .side { font-size:12px; color:#94a3b8; margin-bottom:8px; }
+  pre { background:#050811; border:1px solid rgba(148,179,224,0.14); border-radius:8px; padding:12px; white-space:pre-wrap; font-family:"JetBrains Mono",ui-monospace,monospace; font-size:12px; line-height:1.55; color:#e2e8f0; }
 </style>
 </head>
 <body>

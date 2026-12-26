@@ -7,10 +7,8 @@ import {
   Camera,
   Check,
   ChevronDown,
-  ChevronUp,
   Copy,
   Film,
-  Image as ImageIcon,
   Link2,
   Loader2,
   Paperclip,
@@ -18,16 +16,16 @@ import {
   Plus,
   Sparkles,
   Trash2,
-  Wand2,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
@@ -50,6 +48,7 @@ interface Stage3ClipsProps {
   assets: AssetRow[];
   clips: ClipRow[];
   defaultQueueTier: QueueTier;
+  onCreateEpisode: () => Promise<void>;
   onUpdateEpisodeScript: (episodeId: string, scriptMd: string) => Promise<void>;
   onCreateClip: (payload: {
     episodeId: string;
@@ -78,17 +77,17 @@ interface Stage3ClipsProps {
 
 const ROUTER_BADGE_VARIANT: Record<
   string,
-  "sky" | "violet" | "amber" | "destructive"
+  "sky" | "violet" | "sapphire" | "destructive"
 > = {
   R2V: "sky",
   CONT: "violet",
-  I2V: "amber",
+  I2V: "sapphire",
   INSERT: "destructive",
 };
 
 const STATUS_PIPELINE = [
   { id: "draft", label: "Draft" },
-  { id: "qc_review", label: "QC Review" },
+  { id: "qc_review", label: "QC" },
   { id: "passed", label: "Pass" },
   { id: "upscaled", label: "Upscale" },
 ] as const;
@@ -99,6 +98,7 @@ export function Stage3Clips({
   assets,
   clips,
   defaultQueueTier,
+  onCreateEpisode,
   onUpdateEpisodeScript,
   onCreateClip,
   onUpdateClip,
@@ -114,137 +114,161 @@ export function Stage3Clips({
 
   if (!episode) {
     return (
-      <div className="p-8 text-center text-sm text-muted-foreground">
-        Select or create an Episode in the left sidebar to begin Clip Breakdown.
+      <div className="mx-auto flex max-w-xl flex-col items-center justify-center px-6 py-24 text-center">
+        <Film className="h-8 w-8 text-[#94a3b8]/60" />
+        <h2 className="mt-3 text-base font-semibold text-[#f1f5f9]">
+          No episodes generated yet
+        </h2>
+        <p className="mt-1 text-xs text-[#94a3b8]">
+          Run Analyze Script on Stage 1 to generate an episode map, or start a
+          manual episode now.
+        </p>
+        <div className="mt-5 flex items-center gap-3">
+          <Button variant="outline" size="sm" onClick={() => onAdvanceStage(1)}>
+            Go to Script
+          </Button>
+          <Button
+            size="sm"
+            onClick={onCreateEpisode}
+            className="bg-[#e2e8f0] text-[#050811] hover:bg-white"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Create Episode 1
+          </Button>
+        </div>
       </div>
     );
   }
 
   const epClips = clips.filter((c) => c.episodeId === episode.id);
   const totalSec = epClips.reduce((acc, c) => acc + c.durationSec, 0);
-  const passedSec = epClips
-    .filter((c) => c.status === "passed" || c.status === "upscaled")
-    .reduce((acc, c) => acc + c.durationSec, 0);
 
-  const handleAddClip = async (routerMode: "R2V" | "CONT" | "I2V" | "INSERT") => {
-    const nextCode =
-      routerMode === "INSERT"
-        ? `${epClips.length}ins`
-        : `${epClips.length + 1}`;
+  const handleAddClip = async (routerMode: "R2V" | "CONT" | "I2V") => {
     await onCreateClip({
       episodeId: episode.id,
-      sceneCode: nextCode,
+      sceneCode: `${epClips.length + 1}`,
       routerMode,
       aspectRatio: project.defaultAspectRatio as AspectRatio,
       videoModel: project.defaultVideoModel,
       queueTier: defaultQueueTier,
-      durationSec: routerMode === "INSERT" ? 4 : 12,
+      durationSec: 12,
     });
   };
 
   return (
-    <div className="p-5 space-y-4 max-w-6xl mx-auto">
-      {/* Stage 3 Top Bar & 30-Second Proof Gate */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card/80 p-3.5">
-        <div className="space-y-0.5">
-          <div className="flex items-center gap-2">
-            <Badge variant="default">
-              Stage 3 · Ep {episode.episodeNumber} Shot Router
-            </Badge>
-            <h1 className="text-sm font-semibold">{episode.title}</h1>
+    <div className="mx-auto w-full max-w-4xl px-6 py-8 space-y-6">
+      {/* Episode Header */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-lg font-semibold tracking-tight text-[#f1f5f9]">
+              Ep {episode.episodeNumber} · {episode.title}
+            </h1>
             <Badge variant="outline" className="font-mono tabular-nums">
-              {epClips.length} clips · {totalSec}s total
+              {epClips.length} clips · {totalSec}s
             </Badge>
           </div>
-          <p className="text-xs text-muted-foreground">
-            Three-Mode Shot Router (<code>R2V</code> / <code>CONT</code> /{" "}
-            <code>I2V</code>) · Cap <code>CONT</code> chains at 2–3 clips before
-            fresh <code>R2V</code>.
+          <p className="mt-0.5 text-xs text-[#94a3b8]">
+            Route shots across <code className="font-mono">R2V</code>,{" "}
+            <code className="font-mono">CONT</code>, and{" "}
+            <code className="font-mono">I2V</code> with world-side landmark
+            locks.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge variant={passedSec >= 30 ? "emerald" : "amber"} className="tabular-nums">
-            30s Scene Proof Gate: {Math.min(30, passedSec)}s / 30s
-          </Badge>
-
+        <div className="flex items-center gap-2">
           <Button
             variant="outline"
             size="sm"
             onClick={() => setShowScript((v) => !v)}
           >
-            {showScript ? (
-              <ChevronUp className="h-3.5 w-3.5" />
-            ) : (
-              <ChevronDown className="h-3.5 w-3.5" />
-            )}
-            Episode Script
+            <ChevronDown
+              className={cn(
+                "h-3.5 w-3.5 transition-transform",
+                showScript && "rotate-180"
+              )}
+            />
+            Script
           </Button>
 
           <Button
             variant="outline"
             size="sm"
-            onClick={() => handleAddClip("R2V")}
+            onClick={() => void handleAddClip("R2V")}
           >
             <Plus className="h-3.5 w-3.5" />
-            Add Clip
+            New Clip
           </Button>
 
           <Button
-            variant="secondary"
             size="sm"
-            onClick={() => handleAddClip("INSERT")}
+            onClick={() => onAdvanceStage(4)}
+            className="bg-[#e2e8f0] text-[#050811] hover:bg-white"
           >
-            <Wand2 className="h-3.5 w-3.5 text-amber-400" />
-            + Insert Rescue Clip
-          </Button>
-
-          <Button size="sm" onClick={() => onAdvanceStage(4)}>
-            Stage 4: Edit &amp; Score
+            Edit &amp; Score
             <ArrowRight className="h-3.5 w-3.5" />
           </Button>
         </div>
       </div>
 
-      {/* Collapsible Episode Script Drawer */}
+      {/* Collapsible Episode Script Reference */}
       {showScript && (
-        <Card className="border-primary/25">
-          <CardContent className="p-3.5 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold">
-                Episode {episode.episodeNumber} Beat Script (Visible-Only
-                Muscle-Level Action)
-              </span>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => onUpdateEpisodeScript(episode.id, scriptDraft)}
-              >
-                Save Script
-              </Button>
-            </div>
-            <Textarea
-              value={scriptDraft}
-              onChange={(e) => setScriptDraft(e.target.value)}
-              rows={7}
-              className="font-mono text-xs leading-relaxed"
-            />
-          </CardContent>
-        </Card>
+        <div className="rounded-2xl border border-[rgba(148,179,224,0.16)] bg-[#0b1120] p-4 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-[#94a3b8]">
+              Episode {episode.episodeNumber} Beat Script
+            </span>
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7"
+              onClick={() => void onUpdateEpisodeScript(episode.id, scriptDraft)}
+            >
+              Save Script
+            </Button>
+          </div>
+          <Textarea
+            value={scriptDraft}
+            onChange={(e) => setScriptDraft(e.target.value)}
+            rows={6}
+            className="font-mono text-xs leading-relaxed"
+          />
+        </div>
       )}
 
-      {/* Clip Cards List */}
-      <div className="space-y-4">
-        {epClips.map((clip) => (
-          <ClipCard
-            key={clip.id}
-            clip={clip}
-            assets={assets}
-            onUpdate={onUpdateClip}
-            onDelete={onDeleteClip}
-          />
-        ))}
-      </div>
+      {/* Clips List */}
+      {epClips.length === 0 ? (
+        <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[rgba(148,179,224,0.2)] bg-[#0b1120]/60 px-6 py-16 text-center">
+          <Film className="h-8 w-8 text-[#94a3b8]/60" />
+          <p className="mt-3 text-sm font-medium text-[#e2e8f0]">
+            No clips in Episode {episode.episodeNumber} yet
+          </p>
+          <p className="mt-1 max-w-md text-xs text-[#94a3b8]">
+            Add your opening R2V establishing clip, then chain CONT or I2V
+            shots.
+          </p>
+          <Button
+            size="sm"
+            className="mt-5 bg-[#e2e8f0] text-[#050811] hover:bg-white"
+            onClick={() => void handleAddClip("R2V")}
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Add Clip 1 (R2V)
+          </Button>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {epClips.map((clip) => (
+            <ClipCard
+              key={clip.id}
+              clip={clip}
+              assets={assets}
+              onUpdate={onUpdateClip}
+              onDelete={onDeleteClip}
+            />
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -269,6 +293,7 @@ function ClipCard({
   const [startFramePath, setStartFramePath] = React.useState(
     clip.startFramePath || ""
   );
+  const [promptExpanded, setPromptExpanded] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [copied, setCopied] = React.useState(false);
 
@@ -315,18 +340,12 @@ function ClipCard({
     durationSec: clip.durationSec,
   });
 
-  const handleCopyPrompt = () => {
-    navigator.clipboard.writeText(compiledPrompt);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
-  };
-
   const handleGenerate = async () => {
     setBusy(true);
     try {
       const aspectNote =
         aspectPlan.strategy === "safe_zone_fallback_crop"
-          ? `Tier ${aspectPlan.tier} Matrix: Sends ${aspectPlan.providerRatio} w/ safe-zone framing + FFmpeg center-crops to ${aspectPlan.requestedRatio}`
+          ? `Tier ${aspectPlan.tier} Matrix: Renders ${aspectPlan.providerRatio} + FFmpeg safe-zone center-crops to ${aspectPlan.requestedRatio}`
           : aspectPlan.strategy === "exact_i2v_start_frame"
             ? `Tier ${aspectPlan.tier} Matrix: Exact ${aspectPlan.requestedRatio} start-frame inheritance`
             : `Tier 1 Native ${aspectPlan.providerRatio}`;
@@ -351,370 +370,350 @@ function ClipCard({
     }
   };
 
-  const handleExtractEndFrame = async () => {
-    setBusy(true);
-    try {
-      await onUpdate(clip.id, { action: "extract_last_frame" });
-    } finally {
-      setBusy(false);
-    }
-  };
-
   return (
-    <Card className="overflow-hidden">
-      {/* Clip Header Strip */}
-      <CardHeader className="p-3.5 bg-secondary/30 border-b border-border/80">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="flex items-center gap-1.5 text-sm font-bold tracking-tight">
-              <Film className="h-4 w-4 text-primary" />
-              Clip {clip.sceneCode}
-            </span>
+    <div className="rounded-2xl border border-[rgba(148,179,224,0.14)] bg-[#0b1120] p-5 space-y-4">
+      {/* Top Row: Clip ID + Router Badge + Per-Clip Model/VIP/Ratio Overrides + QC Stepper */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-sm font-semibold text-[#f1f5f9]">
+            Clip {clip.sceneCode}
+          </span>
 
-            {/* Router Mode Badge + Selector */}
-            <Badge
-              variant={ROUTER_BADGE_VARIANT[clip.routerMode] ?? "sky"}
-              className="font-mono font-bold"
-            >
-              {clip.routerMode}
-            </Badge>
+          <Badge
+            variant={ROUTER_BADGE_VARIANT[clip.routerMode] ?? "sky"}
+            className="font-mono font-semibold"
+          >
+            {clip.routerMode}
+          </Badge>
 
-            <Select
-              value={clip.routerMode}
-              onValueChange={(val) => onUpdate(clip.id, { routerMode: val })}
-            >
-              <SelectTrigger className="h-7 w-[88px] text-[11px]">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
+          <Select
+            value={clip.routerMode}
+            onValueChange={(val) => void onUpdate(clip.id, { routerMode: val })}
+          >
+            <SelectTrigger className="h-7 w-[86px] text-[11px]">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectLabel>Shot Mode</SelectLabel>
                 <SelectItem value="R2V">R2V</SelectItem>
                 <SelectItem value="CONT">CONT</SelectItem>
                 <SelectItem value="I2V">I2V</SelectItem>
                 <SelectItem value="INSERT">INSERT</SelectItem>
-              </SelectContent>
-            </Select>
+              </SelectGroup>
+            </SelectContent>
+          </Select>
 
-            {/* Provider Selector */}
-            <Select
-              value={clip.provider}
-              onValueChange={(val) => onUpdate(clip.id, { provider: val })}
-            >
-              <SelectTrigger className="h-7 w-[104px] text-[11px]">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="tein">Tein</SelectItem>
-                <SelectItem value="kie">Kie.ai</SelectItem>
-                <SelectItem value="higgsfield">Higgsfield</SelectItem>
-                <SelectItem value="manual">Manual Flow</SelectItem>
-              </SelectContent>
-            </Select>
-
-            {/* Video Model Selector */}
-            <Select
-              value={clip.videoModel}
-              onValueChange={(val) => onUpdate(clip.id, { videoModel: val })}
-            >
-              <SelectTrigger className="h-7 w-[136px] text-[11px]">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
+          <Select
+            value={clip.videoModel}
+            onValueChange={(val) => void onUpdate(clip.id, { videoModel: val })}
+          >
+            <SelectTrigger className="h-7 w-[134px] text-[11px]">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectLabel>Video Model</SelectLabel>
                 {VIDEO_MODELS.map((m) => (
                   <SelectItem key={m.id} value={m.id}>
                     {m.label}
                   </SelectItem>
                 ))}
-              </SelectContent>
-            </Select>
+              </SelectGroup>
+            </SelectContent>
+          </Select>
 
-            {/* Queue Tier Selector */}
-            <Select
-              value={clip.queueTier}
-              onValueChange={(val) =>
-                onUpdate(clip.id, { queueTier: val as QueueTier })
-              }
-            >
-              <SelectTrigger className="h-7 w-[92px] text-[11px]">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
+          <Select
+            value={clip.queueTier}
+            onValueChange={(val) =>
+              void onUpdate(clip.id, { queueTier: val as QueueTier })
+            }
+          >
+            <SelectTrigger className="h-7 w-[88px] text-[11px]">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectLabel>Queue Tier</SelectLabel>
                 <SelectItem value="vip">VIP</SelectItem>
                 <SelectItem value="standard">Standard</SelectItem>
                 <SelectItem value="priority">Priority</SelectItem>
-              </SelectContent>
-            </Select>
+              </SelectGroup>
+            </SelectContent>
+          </Select>
 
-            {/* Per-Clip 11-Aspect-Ratio Selector */}
-            <Select
-              value={clip.aspectRatio}
-              onValueChange={(val) =>
-                onUpdate(clip.id, { aspectRatio: val as AspectRatio })
-              }
-            >
-              <SelectTrigger className="h-7 w-[94px] text-[11px] font-mono">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
+          <Select
+            value={clip.aspectRatio}
+            onValueChange={(val) =>
+              void onUpdate(clip.id, { aspectRatio: val as AspectRatio })
+            }
+          >
+            <SelectTrigger className="h-7 w-[84px] font-mono text-[11px]">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectLabel>Aspect Ratio</SelectLabel>
                 {ALL_ASPECT_RATIOS.map((r) => (
                   <SelectItem key={r.value} value={r.value}>
                     {r.value}
                   </SelectItem>
                 ))}
-              </SelectContent>
-            </Select>
+              </SelectGroup>
+            </SelectContent>
+          </Select>
 
-            {/* Duration Input */}
-            <div className="flex items-center gap-1 rounded-md border border-border bg-secondary/70 px-2 h-7">
-              <Input
-                type="number"
-                min={2}
-                max={45}
-                value={clip.durationSec}
-                onChange={(e) => {
-                  const v = Number.parseInt(e.target.value, 10);
-                  if (!Number.isNaN(v) && v >= 2 && v <= 45) {
-                    onUpdate(clip.id, { durationSec: v });
-                  }
-                }}
-                className="h-5 w-10 border-none bg-transparent p-0 text-center font-mono text-[11px] shadow-none focus-visible:ring-0"
-              />
-              <span className="text-[10px] text-muted-foreground">sec</span>
-            </div>
-          </div>
-
-          {/* Draft -> QC Review -> Pass -> Upscale Status Stepper */}
-          <div className="flex items-center gap-1.5">
-            <div className="flex items-center rounded-md border border-border bg-background/80 p-0.5">
-              {STATUS_PIPELINE.map((st, idx) => {
-                const active = (clip.status || "draft") === st.id;
-                return (
-                  <React.Fragment key={st.id}>
-                    <button
-                      type="button"
-                      onClick={() => onUpdate(clip.id, { status: st.id })}
-                      className={cn(
-                        "rounded px-2 py-0.5 text-[11px] font-medium transition-colors",
-                        active
-                          ? st.id === "passed" || st.id === "upscaled"
-                            ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
-                            : st.id === "qc_review"
-                              ? "bg-amber-500/20 text-amber-300 border border-amber-500/40"
-                              : "bg-secondary text-foreground"
-                          : "text-muted-foreground hover:text-foreground"
-                      )}
-                    >
-                      {st.label}
-                    </button>
-                    {idx < STATUS_PIPELINE.length - 1 && (
-                      <span className="text-[9px] text-muted-foreground/40 px-0.5">
-                        →
-                      </span>
-                    )}
-                  </React.Fragment>
-                );
-              })}
-            </div>
-
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-7 w-7 text-muted-foreground hover:text-red-400"
-              onClick={() => onDelete(clip.id)}
-              title="Delete Clip"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </Button>
+          <div className="flex h-7 items-center gap-1 rounded-md border border-[rgba(148,179,224,0.16)] bg-[#050811]/70 px-2">
+            <Input
+              type="number"
+              min={2}
+              max={45}
+              value={clip.durationSec}
+              onChange={(e) => {
+                const v = Number.parseInt(e.target.value, 10);
+                if (!Number.isNaN(v) && v >= 2 && v <= 45) {
+                  void onUpdate(clip.id, { durationSec: v });
+                }
+              }}
+              className="h-5 w-9 border-none bg-transparent p-0 text-center font-mono text-[11px] shadow-none focus-visible:ring-0"
+            />
+            <span className="text-[10px] text-[#94a3b8]">s</span>
           </div>
         </div>
 
-        {/* Aspect Normalization Matrix Hint if Tier 2/3 Editorial Ratio */}
-        {aspectPlan.tier > 1 && (
-          <div className="pt-1.5">
-            <Badge variant="amber" className="text-[10px]">
-              Tier {aspectPlan.tier} Editorial Ratio ({clip.aspectRatio}):{" "}
-              {aspectPlan.strategy === "exact_i2v_start_frame"
-                ? "Exact-ratio I2V/CONT start-frame inheritance"
-                : `Fallback ${aspectPlan.providerRatio} render + automatic FFmpeg safe-zone center-crop to ${clip.aspectRatio}`}
-            </Badge>
-          </div>
-        )}
-      </CardHeader>
-
-      <CardContent className="p-4 space-y-3.5">
-        {/* Attachment Manifest Pills + Start Frame for CONT / I2V */}
-        <div className="space-y-1.5">
-          <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-            <Paperclip className="h-3 w-3 text-primary" />
-            Per-Clip Attachment Manifest (Click to Attach / Detach Visual Bible
-            Sheets)
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {assets.map((asset) => {
-              const attached = attachedIds.includes(asset.id);
+        {/* QC Pipeline: Draft -> QC -> Pass -> Upscale */}
+        <div className="flex items-center gap-1.5">
+          <div className="flex items-center rounded-lg border border-[rgba(148,179,224,0.14)] bg-[#050811]/80 p-0.5">
+            {STATUS_PIPELINE.map((st) => {
+              const active = (clip.status || "draft") === st.id;
               return (
                 <button
-                  key={asset.id}
+                  key={st.id}
                   type="button"
-                  onClick={() => toggleAttachment(asset.id)}
+                  onClick={() => void onUpdate(clip.id, { status: st.id })}
                   className={cn(
-                    "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-[background-color,border-color,color] duration-150",
-                    attached
-                      ? "border-primary/50 bg-primary/15 text-primary"
-                      : "border-border bg-secondary/40 text-muted-foreground hover:text-foreground"
+                    "rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors",
+                    active
+                      ? st.id === "passed" || st.id === "upscaled"
+                        ? "bg-emerald-500/18 text-[#34d399]"
+                        : "bg-blue-500/20 text-blue-200"
+                      : "text-[#94a3b8] hover:text-[#f1f5f9]"
                   )}
                 >
-                  {attached && <Check className="h-3 w-3" />}
-                  {asset.label}
+                  {st.label}
                 </button>
               );
             })}
           </div>
+
+          <button
+            type="button"
+            onClick={() => void onDelete(clip.id)}
+            className="rounded-md p-1 text-[#94a3b8] hover:bg-rose-500/15 hover:text-rose-300"
+            title="Delete clip"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {aspectPlan.tier > 1 && (
+        <div>
+          <Badge variant="sapphire">
+            Tier {aspectPlan.tier} ({clip.aspectRatio}):{" "}
+            {aspectPlan.strategy === "exact_i2v_start_frame"
+              ? "Exact I2V start-frame inheritance"
+              : `${aspectPlan.providerRatio} render + FFmpeg safe-zone crop`}
+          </Badge>
+        </div>
+      )}
+
+      {/* Attachment Pills */}
+      {assets.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="mr-1 inline-flex items-center gap-1 text-[11px] text-[#94a3b8]">
+            <Paperclip className="h-3 w-3 text-blue-400" />
+            Refs:
+          </span>
+          {assets.map((asset) => {
+            const attached = attachedIds.includes(asset.id);
+            return (
+              <button
+                key={asset.id}
+                type="button"
+                onClick={() => void toggleAttachment(asset.id)}
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors",
+                  attached
+                    ? "border-[rgba(147,197,253,0.45)] bg-blue-500/18 text-blue-100"
+                    : "border-[rgba(148,179,224,0.14)] bg-[#050811]/50 text-[#94a3b8] hover:text-[#f1f5f9]"
+                )}
+              >
+                {attached && <Check className="h-3 w-3 text-blue-300" />}
+                {asset.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* World-Side Landmark Lock + Optional CONT Start Frame */}
+      <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+        <div className="flex items-center gap-2 rounded-xl border border-[rgba(148,179,224,0.14)] bg-[#050811]/60 px-3 py-1.5">
+          <ArrowLeftRight className="h-3.5 w-3.5 text-sky-300 shrink-0" />
+          <Input
+            value={worldSideLock}
+            onChange={(e) => setWorldSideLock(e.target.value)}
+            onBlur={() => void onUpdate(clip.id, { worldSideLock })}
+            placeholder="World-Side Lock (e.g. Lead A = Left | Lead B = Right)"
+            className="h-6 border-none bg-transparent px-0 text-xs shadow-none focus-visible:ring-0"
+          />
         </div>
 
         {(clip.routerMode === "CONT" ||
           clip.routerMode === "I2V" ||
           clip.routerMode === "INSERT") && (
-          <div className="flex items-center gap-2 rounded-md border border-violet-500/25 bg-violet-500/5 px-3 py-2">
-            <Link2 className="h-3.5 w-3.5 text-violet-300 shrink-0" />
-            <span className="text-[11px] font-medium text-violet-200 shrink-0">
-              Start Frame ({clip.routerMode}):
-            </span>
+          <div className="flex items-center gap-2 rounded-xl border border-[rgba(148,179,224,0.14)] bg-[#050811]/60 px-3 py-1.5">
+            <Link2 className="h-3.5 w-3.5 text-indigo-300 shrink-0" />
             <Input
               value={startFramePath}
               onChange={(e) => setStartFramePath(e.target.value)}
               onBlur={() =>
-                onUpdate(clip.id, { startFramePath: startFramePath || null })
+                void onUpdate(clip.id, {
+                  startFramePath: startFramePath || null,
+                })
               }
-              placeholder="./storage/projects/.../clip_prev_last_frame.png"
-              className="h-7 text-xs font-mono"
+              placeholder="Start frame path (.png)"
+              className="h-6 border-none bg-transparent px-0 font-mono text-xs shadow-none focus-visible:ring-0"
             />
           </div>
         )}
+      </div>
 
-        {/* World-Side Landmark Lock */}
-        <div className="flex items-center gap-2 rounded-md border border-sky-500/25 bg-sky-500/5 px-3 py-2">
-          <ArrowLeftRight className="h-3.5 w-3.5 text-sky-300 shrink-0" />
-          <span className="text-[11px] font-semibold text-sky-200 shrink-0">
-            World-Side Lock:
-          </span>
-          <Input
-            value={worldSideLock}
-            onChange={(e) => setWorldSideLock(e.target.value)}
-            onBlur={() => onUpdate(clip.id, { worldSideLock })}
-            placeholder="Arthur=Left(Wrought-Iron Railing) | Rachel=Right(French Doors & Boxwood Hedge)"
-            className="h-7 text-xs"
-          />
-        </div>
-
-        {/* Prompt + Media Preview Split */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-3.5">
-          <div className="lg:col-span-2 space-y-1.5">
-            <label className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-              Sealed Compiled Video Prompt (Strict Context Isolation)
-            </label>
-            <Textarea
-              value={compiledPrompt}
-              onChange={(e) => setCompiledPrompt(e.target.value)}
-              onBlur={() => onUpdate(clip.id, { compiledPrompt })}
-              rows={7}
-              className="font-mono text-xs leading-relaxed"
-            />
-          </div>
-
-          {/* Local Media Vault Video & FFmpeg Last-Frame Preview */}
-          <div className="rounded-md border border-border bg-background/80 p-2.5 flex flex-col justify-between gap-2">
-            <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center justify-between">
-              <span>Local Vault Monitor</span>
-              {clip.localVideoPath && (
-                <Badge variant="emerald" className="text-[9px]">
-                  MP4 Ready
-                </Badge>
-              )}
-            </div>
-
-            {clip.localVideoPath ? (
-              <video
-                key={clip.localVideoPath}
-                src={`/api/media?path=${encodeURIComponent(clip.localVideoPath)}`}
-                controls
-                className="h-32 w-full rounded bg-black object-contain"
+      {/* Prompt Preview (Clean Progressive Disclosure) + Optional Local Video Monitor */}
+      <div className="space-y-3">
+        <div className="rounded-xl border border-[rgba(148,179,224,0.12)] bg-[#050811]/75 p-3.5">
+          <div className="flex items-center justify-between mb-2">
+            <button
+              type="button"
+              onClick={() => setPromptExpanded((v) => !v)}
+              className="flex items-center gap-1.5 text-xs font-medium text-[#cbd5e1] hover:text-[#f1f5f9]"
+            >
+              <ChevronDown
+                className={cn(
+                  "h-3.5 w-3.5 transition-transform",
+                  promptExpanded && "rotate-180"
+                )}
               />
-            ) : (
-              <div className="flex h-32 flex-col items-center justify-center rounded border border-dashed border-border text-muted-foreground gap-1">
-                <Play className="h-5 w-5 opacity-40" />
-                <span className="text-[11px]">Draft — Not generated yet</span>
-              </div>
-            )}
-
-            <div className="flex items-center justify-between gap-2">
-              {clip.lastFramePath ? (
-                <div className="flex items-center gap-2 min-w-0">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={`/api/media?path=${encodeURIComponent(clip.lastFramePath)}`}
-                    alt="Extracted CONT End Frame"
-                    className="h-7 w-7 rounded border border-border object-cover shrink-0"
-                  />
-                  <span className="text-[10px] text-emerald-300 truncate">
-                    CONT End-Frame Ready
-                  </span>
-                </div>
-              ) : (
-                <span className="text-[10px] text-muted-foreground flex items-center gap-1">
-                  <ImageIcon className="h-3 w-3" />
-                  End-frame auto-extracted on render
-                </span>
-              )}
-
-              {clip.localVideoPath && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-6 px-2 text-[10px]"
-                  onClick={handleExtractEndFrame}
-                  disabled={busy}
-                >
-                  <Camera className="h-3 w-3" />
-                  Re-Extract
-                </Button>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Action Bar: Copy Prompt + Generate via Unified Adapter */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-border/60">
-          <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" onClick={handleCopyPrompt}>
-              {copied ? (
-                <>
-                  <Check className="h-3.5 w-3.5 text-emerald-400" />
-                  Copied Sealed Prompt
-                </>
-              ) : (
-                <>
-                  <Copy className="h-3.5 w-3.5" />
-                  Copy Prompt
-                </>
-              )}
-            </Button>
-            <span className="text-[11px] text-muted-foreground tabular-nums">
-              Est. Cost:{" "}
-              <strong className="text-foreground">{formatUsd(costUsd)}</strong>{" "}
-              ({clip.queueTier.toUpperCase()} tier)
+              <span>Prompt Preview</span>
+            </button>
+            <span className="font-mono text-[11px] text-[#94a3b8] tabular-nums">
+              Est. {formatUsd(costUsd)}
             </span>
           </div>
 
-          <Button size="sm" onClick={handleGenerate} disabled={busy}>
-            {busy ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Sparkles className="h-3.5 w-3.5" />
-            )}
-            Generate Clip ({formatUsd(costUsd)})
-          </Button>
+          {promptExpanded ? (
+            <Textarea
+              value={compiledPrompt}
+              onChange={(e) => setCompiledPrompt(e.target.value)}
+              onBlur={() => void onUpdate(clip.id, { compiledPrompt })}
+              rows={6}
+              className="font-mono text-xs leading-relaxed"
+            />
+          ) : (
+            <p
+              onClick={() => setPromptExpanded(true)}
+              className="line-clamp-2 cursor-pointer font-mono text-xs leading-relaxed text-[#94a3b8] hover:text-[#cbd5e1]"
+            >
+              {compiledPrompt}
+            </p>
+          )}
         </div>
-      </CardContent>
-    </Card>
+
+        {clip.localVideoPath && (
+          <div className="flex flex-wrap items-center gap-4 rounded-xl border border-[rgba(148,179,224,0.14)] bg-[#050811]/75 p-3">
+            <video
+              key={clip.localVideoPath}
+              src={`/api/media?path=${encodeURIComponent(clip.localVideoPath)}`}
+              controls
+              className="h-32 w-52 rounded-lg bg-black object-contain"
+            />
+            <div className="flex flex-1 flex-col gap-2 min-w-[180px]">
+              <div className="flex items-center gap-2">
+                <Play className="h-3.5 w-3.5 text-[#34d399]" />
+                <span className="text-xs font-medium text-[#e2e8f0]">
+                  Saved in Local Media Vault
+                </span>
+              </div>
+              {clip.lastFramePath && (
+                <div className="flex items-center gap-2">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={`/api/media?path=${encodeURIComponent(clip.lastFramePath)}`}
+                    alt="CONT last frame"
+                    className="h-8 w-8 rounded border border-[rgba(148,179,224,0.2)] object-cover"
+                  />
+                  <span className="text-[11px] text-[#34d399]">
+                    CONT Last Frame Ready
+                  </span>
+                </div>
+              )}
+              <div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-7 text-[11px]"
+                  onClick={() =>
+                    void onUpdate(clip.id, { action: "extract_last_frame" })
+                  }
+                >
+                  <Camera className="h-3 w-3" />
+                  Re-extract End Frame
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Footer Actions: Copy + Generate */}
+      <div className="flex items-center justify-between pt-1">
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            navigator.clipboard.writeText(compiledPrompt);
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1400);
+          }}
+        >
+          {copied ? (
+            <>
+              <Check className="h-3.5 w-3.5 text-[#34d399]" />
+              Copied
+            </>
+          ) : (
+            <>
+              <Copy className="h-3.5 w-3.5" />
+              Copy
+            </>
+          )}
+        </Button>
+
+        <Button
+          size="sm"
+          onClick={handleGenerate}
+          disabled={busy}
+          className="bg-[#e2e8f0] text-[#050811] hover:bg-white"
+        >
+          {busy ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <Sparkles className="h-3.5 w-3.5" />
+          )}
+          Generate ({formatUsd(costUsd)})
+        </Button>
+      </div>
+    </div>
   );
 }

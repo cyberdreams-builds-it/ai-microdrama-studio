@@ -1,10 +1,12 @@
 import type { Metadata } from "next";
+import "@fontsource-variable/plus-jakarta-sans";
+import "@fontsource-variable/jetbrains-mono";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "AI Microdrama Studio — Local-First Directing Room",
+  title: "Microdrama Studio",
   description:
-    "Engine 1 v3.0 Literary-to-Microdrama Desktop Web Studio (Next.js 15 + SQLite Drizzle + FFmpeg)",
+    "Local-first AI Microdrama Studio (Next.js 15 + SQLite Drizzle + FFmpeg)",
 };
 
 export default function RootLayout({
@@ -16,7 +18,7 @@ export default function RootLayout({
     <html lang="en" className="dark" suppressHydrationWarning>
       <body
         suppressHydrationWarning
-        className="min-h-screen bg-background font-sans text-foreground antialiased"
+        className="min-h-screen bg-[#050811] font-sans text-[#f1f5f9] antialiased"
       >
         {children}
       </body>

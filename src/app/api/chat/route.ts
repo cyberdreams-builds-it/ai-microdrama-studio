@@ -21,7 +21,7 @@ export async function POST(request: NextRequest) {
     }
 
     const result = await chatWithCoDirector({
-      model: body.model || "google/gemini-2.0-flash-exp:free",
+      model: body.model || "openrouter/auto",
       messages: body.messages,
       context: body.context,
     });

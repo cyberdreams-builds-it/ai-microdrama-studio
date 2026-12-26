@@ -5,34 +5,47 @@
 @layer base {
   :root,
   .dark {
-    --background: 226 24% 5%;
-    --foreground: 220 15% 94%;
-    --card: 225 22% 8%;
-    --card-foreground: 220 15% 94%;
-    --popover: 225 24% 9%;
-    --popover-foreground: 220 15% 94%;
-    --primary: 38 92% 54%;
-    --primary-foreground: 226 30% 6%;
-    --secondary: 224 18% 13%;
-    --secondary-foreground: 220 14% 88%;
-    --muted: 224 18% 12%;
-    --muted-foreground: 220 10% 58%;
-    --accent: 224 20% 15%;
-    --accent-foreground: 220 15% 95%;
-    --destructive: 0 72% 54%;
-    --destructive-foreground: 0 0% 98%;
-    --border: 224 16% 16%;
-    --input: 224 18% 14%;
-    --ring: 38 92% 54%;
-    --radius: 0.5rem;
+    /* Exact Midnight-Slate & Ice-Silver Design System (Zero Gold, Zero Serif) */
+    --bg-base: #050811;
+    --bg-surface: #0b1120;
+    --bg-glass: rgba(24, 39, 72, 0.42);
+    --border-subtle: rgba(148, 179, 224, 0.14);
+    --border-active: rgba(147, 197, 253, 0.45);
+    --text-primary: #f1f5f9;
+    --text-secondary: #94a3b8;
+    --accent-primary: #e2e8f0;
+    --accent-sapphire: #3b82f6;
+    --accent-sapphire-soft: #60a5fa;
+    --status-success: #34d399;
+
+    /* Mapped shadcn/ui HSL Variables */
+    --background: 225 55% 4%;
+    --foreground: 210 40% 96%;
+    --card: 223 49% 8%;
+    --card-foreground: 210 40% 96%;
+    --popover: 223 49% 8%;
+    --popover-foreground: 210 40% 96%;
+    --primary: 214 32% 91%;
+    --primary-foreground: 225 55% 4%;
+    --secondary: 221 43% 13%;
+    --secondary-foreground: 213 31% 91%;
+    --muted: 222 42% 11%;
+    --muted-foreground: 215 20% 65%;
+    --accent: 219 44% 16%;
+    --accent-foreground: 210 40% 98%;
+    --destructive: 350 75% 56%;
+    --destructive-foreground: 210 40% 98%;
+    --border: 216 42% 20%;
+    --input: 221 45% 12%;
+    --ring: 213 94% 68%;
+    --radius: 0.75rem;
 
     --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
     --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
-    --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
   }
 
   * {
-    @apply border-border;
+    border-color: var(--border-subtle);
   }
 
   html {
@@ -40,12 +53,45 @@
   }
 
   body {
-    @apply bg-background text-foreground antialiased selection:bg-primary/25 selection:text-primary;
-    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    background-color: var(--bg-base);
+    color: var(--text-primary);
+    @apply font-sans antialiased selection:bg-blue-500/25 selection:text-blue-200;
   }
 }
 
-/* Custom sleek directing-room scrollbars */
+/* Starry Midnight Launch Background */
+.launch-starry-bg {
+  background:
+    radial-gradient(ellipse 80% 50% at 50% -10%, rgba(37, 99, 235, 0.22), transparent 65%),
+    linear-gradient(180deg, #061438 0%, #030a1e 52%, #000000 100%);
+}
+
+.launch-starfield {
+  background-image:
+    radial-gradient(1px 1px at 14% 18%, rgba(241, 245, 249, 0.65) 50%, transparent 100%),
+    radial-gradient(1.5px 1.5px at 28% 36%, rgba(191, 219, 254, 0.48) 50%, transparent 100%),
+    radial-gradient(1px 1px at 46% 14%, rgba(255, 255, 255, 0.55) 50%, transparent 100%),
+    radial-gradient(1px 1px at 67% 24%, rgba(148, 163, 184, 0.5) 50%, transparent 100%),
+    radial-gradient(1.5px 1.5px at 82% 16%, rgba(226, 232, 240, 0.6) 50%, transparent 100%),
+    radial-gradient(1px 1px at 91% 42%, rgba(147, 197, 253, 0.45) 50%, transparent 100%),
+    radial-gradient(1px 1px at 19% 68%, rgba(226, 232, 240, 0.35) 50%, transparent 100%),
+    radial-gradient(1px 1px at 74% 72%, rgba(191, 219, 254, 0.38) 50%, transparent 100%),
+    radial-gradient(1px 1px at 38% 82%, rgba(148, 163, 184, 0.3) 50%, transparent 100%);
+}
+
+.studio-glass {
+  background: var(--bg-glass);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid var(--border-subtle);
+}
+
+.studio-surface {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+
+/* Sleek slate scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -56,12 +102,12 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: hsl(224 16% 20%);
+  background: rgba(148, 179, 224, 0.18);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: hsl(224 16% 28%);
+  background: rgba(148, 179, 224, 0.32);
 }
 
 @media (prefers-reduced-motion: reduce) {

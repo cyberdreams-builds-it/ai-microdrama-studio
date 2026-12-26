@@ -7,40 +7,46 @@ export interface OpenRouterModelOption {
   provider: string;
 }
 
-export const OPENROUTER_MODELS: OpenRouterModelOption[] = [
+export const DEFAULT_OPENROUTER_MODELS: OpenRouterModelOption[] = [
   {
-    id: "google/gemini-2.0-flash-exp:free",
-    label: "Gemini 2.0 Flash (Free)",
-    tier: "free",
-    provider: "Google",
+    id: "openrouter/auto",
+    label: "Auto (OpenRouter Best Match)",
+    tier: "paid",
+    provider: "OpenRouter",
   },
   {
     id: "deepseek/deepseek-chat-v3-0324:free",
-    label: "DeepSeek V3 (Free)",
+    label: "DeepSeek V3 · Free",
     tier: "free",
     provider: "DeepSeek",
   },
   {
     id: "meta-llama/llama-3.3-70b-instruct:free",
-    label: "Llama 3.3 70B (Free)",
+    label: "Llama 3.3 70B · Free",
     tier: "free",
     provider: "Meta",
   },
   {
+    id: "qwen/qwen-2.5-72b-instruct:free",
+    label: "Qwen 2.5 72B · Free",
+    tier: "free",
+    provider: "Qwen",
+  },
+  {
     id: "anthropic/claude-3.7-sonnet",
-    label: "Claude 3.7 Sonnet (Flagship)",
+    label: "Claude 3.7 Sonnet",
     tier: "paid",
     provider: "Anthropic",
   },
   {
     id: "openai/gpt-4.1",
-    label: "GPT-4.1 (Flagship)",
+    label: "GPT-4.1",
     tier: "paid",
     provider: "OpenAI",
   },
   {
     id: "google/gemini-2.5-pro-preview",
-    label: "Gemini 2.5 Pro (Flagship)",
+    label: "Gemini 2.5 Pro",
     tier: "paid",
     provider: "Google",
   },
