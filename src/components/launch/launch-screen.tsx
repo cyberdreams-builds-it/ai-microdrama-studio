@@ -20,7 +20,7 @@ interface LaunchScreenProps {
 }
 
 const ACCEPTED_EXTENSIONS = ".pdf,.docx,.fdx,.txt,.md";
-const MAX_FILE_BYTES = 10 * 1024 * 1024; // 10 MB
+const MAX_FILE_BYTES = 50 * 1024 * 1024; // 50 MB
 
 export function LaunchScreen({ initialProjects }: LaunchScreenProps) {
   const router = useRouter();
@@ -69,7 +69,7 @@ export function LaunchScreen({ initialProjects }: LaunchScreenProps) {
     setErrorMessage(null);
 
     if (file.size > MAX_FILE_BYTES) {
-      setErrorMessage("File exceeds the 10 MB limit.");
+      setErrorMessage("File exceeds the 50 MB limit.");
       return;
     }
 
@@ -237,7 +237,7 @@ export function LaunchScreen({ initialProjects }: LaunchScreenProps) {
             </span>
 
             <span className="mt-1.5 text-xs text-[#94a3b8]">
-              PDF, DOCX, FDX, TXT, or MD · up to 10 MB
+              PDF, DOCX, FDX, TXT, or MD · up to 50 MB
             </span>
           </motion.button>
         </div>

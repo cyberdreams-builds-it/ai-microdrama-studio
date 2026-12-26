@@ -1,7 +1,7 @@
 import zlib from "node:zlib";
 import { NextRequest, NextResponse } from "next/server";
 
-const MAX_BYTES = 10 * 1024 * 1024; // 10 MB
+const MAX_BYTES = 50 * 1024 * 1024; // 50 MB
 
 function decodeXmlEntities(text: string): string {
   return text
@@ -126,7 +126,7 @@ export async function POST(request: NextRequest) {
 
     if (file.size > MAX_BYTES) {
       return NextResponse.json(
-        { error: "File exceeds 10 MB maximum upload limit." },
+        { error: "File exceeds 50 MB maximum upload limit." },
         { status: 413 }
       );
     }
