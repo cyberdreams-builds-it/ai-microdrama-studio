@@ -88,7 +88,7 @@ export function StudioWorkspace({
   const [confirmBusy, setConfirmBusy] = React.useState(false);
   const [toastMessage, setToastMessage] = React.useState<string | null>(null);
 
-  const [selectedModel, setSelectedModel] = React.useState("openrouter/auto");
+  const [selectedModel, setSelectedModel] = React.useState("z-ai/glm-5.3:free");
   const [sendingChat, setSendingChat] = React.useState(false);
   const [messages, setMessages] = React.useState<ChatTurn[]>([
     {

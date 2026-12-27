@@ -81,13 +81,17 @@ export async function GET() {
     ];
 
     for (const item of raw) {
+      if (item.id.startsWith("~")) continue;
+      if (item.id.includes("lyria")) continue;
+
       const isFree =
         item.id.endsWith(":free") ||
+        item.id === "openrouter/free" ||
         (item.pricing?.prompt === "0" && item.pricing?.completion === "0");
       const cleanName = (item.name || item.id).replace(/\s*\(free\)\s*/i, "");
       const provider = item.id.split("/")[0] || "OpenRouter";
 
-      if (isFree && freeModels.length < 10) {
+      if (isFree && freeModels.length < 25) {
         freeModels.push({
           id: item.id,
           label: `${cleanName} · Free`,
@@ -107,6 +111,22 @@ export async function GET() {
         });
       }
     }
+
+    const priorityFreeIds = [
+      "z-ai/glm-5.3:free",
+      "nvidia/nemotron-3-ultra-550b-a55b:free",
+      "google/gemma-4-31b-it:free",
+      "prime-intellect/intellect-4:free",
+      "openrouter/free",
+    ];
+    freeModels.sort((a, b) => {
+      const ia = priorityFreeIds.indexOf(a.id);
+      const ib = priorityFreeIds.indexOf(b.id);
+      if (ia !== -1 && ib !== -1) return ia - ib;
+      if (ia !== -1) return -1;
+      if (ib !== -1) return 1;
+      return a.label.localeCompare(b.label);
+    });
 
     const merged = [
       autoOption,

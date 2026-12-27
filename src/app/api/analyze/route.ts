@@ -48,7 +48,7 @@ export async function POST(request: NextRequest) {
     const targetEpisodeCount = Math.min(6, Math.max(1, Math.ceil(words / 240)));
 
     const aiResponse = await chatWithCoDirector({
-      model: body.model || "openrouter/auto",
+      model: body.model || "z-ai/glm-5.3:free",
       messages: [
         {
           role: "user",

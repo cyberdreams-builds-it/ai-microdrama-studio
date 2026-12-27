@@ -9,28 +9,40 @@ export interface OpenRouterModelOption {
 
 export const DEFAULT_OPENROUTER_MODELS: OpenRouterModelOption[] = [
   {
+    id: "openrouter/free",
+    label: "Free Models Router · Free",
+    tier: "free",
+    provider: "OpenRouter",
+  },
+  {
+    id: "z-ai/glm-5.3:free",
+    label: "Z.ai: GLM 5.3 · Free",
+    tier: "free",
+    provider: "Z.ai",
+  },
+  {
+    id: "nvidia/nemotron-3-ultra-550b-a55b:free",
+    label: "NVIDIA Nemotron 3 Ultra 550B · Free",
+    tier: "free",
+    provider: "NVIDIA",
+  },
+  {
+    id: "google/gemma-4-31b-it:free",
+    label: "Google Gemma 4 31B · Free",
+    tier: "free",
+    provider: "Google",
+  },
+  {
+    id: "prime-intellect/intellect-4:free",
+    label: "Prime Intellect 4 · Free",
+    tier: "free",
+    provider: "Prime Intellect",
+  },
+  {
     id: "openrouter/auto",
     label: "Auto (OpenRouter Best Match)",
     tier: "paid",
     provider: "OpenRouter",
-  },
-  {
-    id: "deepseek/deepseek-chat-v3-0324:free",
-    label: "DeepSeek V3 · Free",
-    tier: "free",
-    provider: "DeepSeek",
-  },
-  {
-    id: "meta-llama/llama-3.3-70b-instruct:free",
-    label: "Llama 3.3 70B · Free",
-    tier: "free",
-    provider: "Meta",
-  },
-  {
-    id: "qwen/qwen-2.5-72b-instruct:free",
-    label: "Qwen 2.5 72B · Free",
-    tier: "free",
-    provider: "Qwen",
   },
   {
     id: "anthropic/claude-3.7-sonnet",
