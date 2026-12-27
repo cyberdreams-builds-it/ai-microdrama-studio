@@ -7,9 +7,15 @@ import type {
   ProjectRow,
   StudioSettingsRow,
 } from "@/db/schema";
+import type {
+  ImageProviderId,
+  OpenRouterImageModelId,
+} from "@/lib/adapters/types";
 import type { SpendGuardCheck } from "@/lib/spend-guard";
 
 export type StudioStage = 1 | 2 | 3 | 4;
+
+export type PacingTarget = "auto" | "short" | "extended" | "exact";
 
 export interface ContinuityCharacterEntry {
   name: string;
@@ -74,6 +80,10 @@ export interface ProjectExtendedPalette {
   dominant60: string;
   secondary30: string;
   accent10: string;
+  imageProvider?: ImageProviderId;
+  openrouterImageModel?: OpenRouterImageModelId;
+  pacingTarget?: PacingTarget;
+  exactEpisodeCount?: number;
   stylePreset?: string;
   buildScope?: "ep1" | "all";
   formatLocked?: boolean;
@@ -100,6 +110,10 @@ export function parseProjectMeta(
     return {
       ...DEFAULT_EXTENDED_PALETTE,
       ...parsed,
+      imageProvider: parsed.imageProvider ?? "openrouter",
+      openrouterImageModel:
+        parsed.openrouterImageModel ?? "meta/muse-image-2",
+      pacingTarget: parsed.pacingTarget ?? "auto",
       assetMeta: parsed.assetMeta ?? {},
       clipMeta: parsed.clipMeta ?? {},
       uploads: parsed.uploads ?? [],

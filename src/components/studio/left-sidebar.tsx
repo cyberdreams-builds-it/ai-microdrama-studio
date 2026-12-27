@@ -9,10 +9,12 @@ import {
   Film,
   Loader2,
   MapPin,
+  Merge,
   Package,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
+  Scissors,
   User,
 } from "lucide-react";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -30,6 +32,8 @@ interface LeftSidebarProps {
   generatingAssetIds: string[];
   onSelectEpisode: (episodeId: string) => void;
   onCreateEpisode: () => Promise<void>;
+  onSplitEpisode: (episodeId: string) => Promise<void>;
+  onMergeEpisode: (episodeId: string) => Promise<void>;
   onJumpToStage: (stage: StudioStage) => void;
   onOpenContinuity: () => void;
 }
@@ -44,6 +48,8 @@ export function LeftSidebar({
   generatingAssetIds,
   onSelectEpisode,
   onCreateEpisode,
+  onSplitEpisode,
+  onMergeEpisode,
   onJumpToStage,
   onOpenContinuity,
 }: LeftSidebarProps) {
@@ -306,7 +312,7 @@ export function LeftSidebar({
                 )}
 
                 <div className="space-y-1">
-                  {episodes.map((ep) => {
+                  {episodes.map((ep, idx) => {
                     const epClips = clips.filter((c) => c.episodeId === ep.id);
                     const totalSec = epClips.reduce(
                       (acc, c) => acc + (c.durationSec || 0),
@@ -314,42 +320,75 @@ export function LeftSidebar({
                     );
                     const isSelected =
                       activeStage >= 3 && activeEpisode?.id === ep.id;
+                    const canMerge = idx < episodes.length - 1;
 
                     return (
-                      <motion.button
-                        key={ep.id}
-                        type="button"
-                        whileTap={{ scale: 0.98 }}
-                        onClick={() => onSelectEpisode(ep.id)}
-                        title={`Episode ${ep.episodeNumber}: ${ep.title}`}
-                        className={cn(
-                          "flex w-full items-center gap-2 rounded-lg border px-2.5 py-2 text-left transition-colors",
-                          isSelected
-                            ? "border-[rgba(147,197,253,0.45)] bg-blue-500/12 text-[#f1f5f9]"
-                            : "border-transparent text-[#94a3b8] hover:bg-[rgba(24,39,72,0.35)] hover:text-[#f1f5f9]",
-                          collapsed && "justify-center px-0"
-                        )}
-                      >
-                        <Film
+                      <div key={ep.id} className="group relative">
+                        <motion.button
+                          type="button"
+                          whileTap={{ scale: 0.98 }}
+                          onClick={() => onSelectEpisode(ep.id)}
+                          title={`Episode ${ep.episodeNumber}: ${ep.title}`}
                           className={cn(
-                            "h-3.5 w-3.5 shrink-0",
-                            isSelected ? "text-blue-400" : "text-[#94a3b8]"
+                            "flex w-full items-center gap-2 rounded-lg border px-2.5 py-2 text-left transition-colors",
+                            isSelected
+                              ? "border-[rgba(147,197,253,0.45)] bg-blue-500/12 text-[#f1f5f9]"
+                              : "border-transparent text-[#94a3b8] hover:bg-[rgba(24,39,72,0.35)] hover:text-[#f1f5f9]",
+                            collapsed && "justify-center px-0"
                           )}
-                        />
-                        {!collapsed && (
-                          <span className="flex min-w-0 flex-1 flex-col">
-                            <span className="flex items-center justify-between gap-1 text-xs font-medium">
-                              <span>Ep {ep.episodeNumber}</span>
-                              <span className="font-mono text-[10px] tabular-nums text-[#94a3b8]">
-                                {totalSec > 0 ? `${totalSec}s` : "60s"}
+                        >
+                          <Film
+                            className={cn(
+                              "h-3.5 w-3.5 shrink-0",
+                              isSelected ? "text-blue-400" : "text-[#94a3b8]"
+                            )}
+                          />
+                          {!collapsed && (
+                            <span className="flex min-w-0 flex-1 flex-col">
+                              <span className="flex items-center justify-between gap-1 text-xs font-medium">
+                                <span>Ep {ep.episodeNumber}</span>
+                                <span className="font-mono text-[10px] tabular-nums text-[#94a3b8] group-hover:opacity-0 transition-opacity">
+                                  {totalSec > 0 ? `${totalSec}s` : "60s"}
+                                </span>
+                              </span>
+                              <span className="truncate text-[11px] opacity-80">
+                                {ep.title}
                               </span>
                             </span>
-                            <span className="truncate text-[11px] opacity-80">
-                              {ep.title}
-                            </span>
-                          </span>
+                          )}
+                        </motion.button>
+
+                        {!collapsed && (
+                          <div className="pointer-events-none absolute right-1.5 top-1.5 flex items-center gap-1 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void onSplitEpisode(ep.id);
+                              }}
+                              title="Split episode into two"
+                              className="inline-flex items-center gap-0.5 rounded border border-[rgba(148,179,224,0.25)] bg-[#0b1120] px-1.5 py-0.5 text-[9px] font-medium text-blue-200 hover:border-blue-400/60 hover:text-white"
+                            >
+                              <Scissors className="h-2.5 w-2.5" />
+                              Split
+                            </button>
+                            {canMerge && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void onMergeEpisode(ep.id);
+                                }}
+                                title="Merge with next episode"
+                                className="inline-flex items-center gap-0.5 rounded border border-[rgba(148,179,224,0.25)] bg-[#0b1120] px-1.5 py-0.5 text-[9px] font-medium text-blue-200 hover:border-blue-400/60 hover:text-white"
+                              >
+                                <Merge className="h-2.5 w-2.5" />
+                                Merge
+                              </button>
+                            )}
+                          </div>
                         )}
-                      </motion.button>
+                      </div>
                     );
                   })}
                 </div>

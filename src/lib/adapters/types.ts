@@ -23,6 +23,15 @@ export type VideoModelId =
   | "kling_4_5"
   | "flow_manual";
 
+export type ImageProviderId = "openrouter" | "tein";
+
+export type OpenRouterImageModelId =
+  | "meta/muse-image-2"
+  | "bytedance-seed/seedream-5-5"
+  | "google/gemini-nano-banana-2.1"
+  | "google/gemini-nano-banana-3"
+  | "openai/gpt-image-2.6-flare";
+
 export type ImageModelId =
   | "nano_banana_3"
   | "seedream_5_5"
@@ -44,10 +53,11 @@ export interface VideoGenerationRequest {
 }
 
 export interface ImageGenerationRequest {
-  provider: "tein";
-  model: ImageModelId;
+  provider: "tein" | "openrouter";
+  model: ImageModelId | OpenRouterImageModelId;
   prompt: string;
   aspectRatio: AspectRatio;
+  resolution?: string;
   referenceImages?: string[];
 }
 
@@ -61,7 +71,7 @@ export interface AudioGenerationRequest {
 }
 
 export interface ProviderDispatchResult {
-  provider: "tein" | "kie" | "higgsfield";
+  provider: "tein" | "kie" | "higgsfield" | "openrouter";
   providerJobId: string;
   status: "queued" | "processing" | "completed" | "failed";
   remoteMediaUrl?: string;
@@ -146,6 +156,50 @@ export const IMAGE_MODELS: { id: ImageModelId; label: string }[] = [
   { id: "seedream_5_5", label: "Seedream 5.5" },
   { id: "gpt_image_2_6", label: "GPT Image 2.6" },
   { id: "muse_image_2", label: "Muse Image 2" },
+];
+
+export const OPENROUTER_IMAGE_MODELS: {
+  id: OpenRouterImageModelId;
+  label: string;
+  shortLabel: string;
+  costUsd: number;
+  note: string;
+}[] = [
+  {
+    id: "meta/muse-image-2",
+    label: "Muse Image 2 ($0.01/img · Default)",
+    shortLabel: "Muse Image 2",
+    costUsd: 0.01,
+    note: "Fast testing & 4-face grids",
+  },
+  {
+    id: "bytedance-seed/seedream-5-5",
+    label: "Seedream 5.5 ($0.035/img)",
+    shortLabel: "Seedream 5.5",
+    costUsd: 0.035,
+    note: "Character sheets, alternate looks & wardrobe edits",
+  },
+  {
+    id: "google/gemini-nano-banana-2.1",
+    label: "Nano Banana 2.1 ($0.03/img)",
+    shortLabel: "Nano Banana 2.1",
+    costUsd: 0.03,
+    note: "Master location plates & multi-ref sheets",
+  },
+  {
+    id: "google/gemini-nano-banana-3",
+    label: "Nano Banana 3 ($0.04/img)",
+    shortLabel: "Nano Banana 3",
+    costUsd: 0.04,
+    note: "Master location plates & multi-ref sheets",
+  },
+  {
+    id: "openai/gpt-image-2.6-flare",
+    label: "GPT Image 2.6 Flare ($0.06/img)",
+    shortLabel: "GPT Image 2.6 Flare",
+    costUsd: 0.06,
+    note: "Multi-view layout sheets & crisp text/signage props",
+  },
 ];
 
 /**

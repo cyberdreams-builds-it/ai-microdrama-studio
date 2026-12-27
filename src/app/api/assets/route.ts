@@ -3,14 +3,71 @@ import { eq } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { assets, jobs, projects } from "@/db/schema";
+import { dispatchOpenRouterImage } from "@/lib/adapters/openrouter-image";
 import { dispatchTeinImage } from "@/lib/adapters/tein";
-import type { AspectRatio, ImageModelId } from "@/lib/adapters/types";
+import type {
+  AspectRatio,
+  ImageModelId,
+  ImageProviderId,
+  OpenRouterImageModelId,
+  ProviderDispatchResult,
+} from "@/lib/adapters/types";
 import {
   enforceSpendGuard,
   estimateImageCostUsd,
   SpendGuardError,
 } from "@/lib/spend-guard";
 import { parseProjectMeta } from "@/types/studio";
+
+const FACE_ANGLE_FRAMINGS = [
+  "Option 1: Direct eye-level neutral portrait, soft 5200K key light, sharp catchlights",
+  "Option 2: Subtle three-quarter left turn, sculpted cheekbone shadow, natural skin detail",
+  "Option 3: Subtle three-quarter right turn, poised micro-expression, clean studio grey",
+  "Option 4: Tight close-up portrait, intense composed gaze, cinematic portrait lens",
+];
+
+async function dispatchStage2Image(params: {
+  imageProvider: ImageProviderId;
+  openrouterModel: OpenRouterImageModelId;
+  teinModel: ImageModelId;
+  prompt: string;
+  aspectRatio: AspectRatio;
+  referenceImages?: string[];
+  projectId: string;
+  assetId: string;
+  seed?: number;
+}): Promise<ProviderDispatchResult & { costUsd: number }> {
+  if (params.imageProvider === "tein") {
+    return dispatchTeinImage(
+      {
+        provider: "tein",
+        model: params.teinModel,
+        prompt: params.prompt,
+        aspectRatio: params.aspectRatio,
+        referenceImages: params.referenceImages ?? [],
+      },
+      {
+        projectId: params.projectId,
+        assetId: params.assetId,
+      }
+    );
+  }
+
+  return dispatchOpenRouterImage(
+    {
+      model: params.openrouterModel,
+      prompt: params.prompt,
+      aspectRatio: params.aspectRatio,
+      resolution: "1K",
+      inputReferences: params.referenceImages ?? [],
+      seed: params.seed,
+    },
+    {
+      projectId: params.projectId,
+      assetId: params.assetId,
+    }
+  );
+}
 
 export async function POST(request: NextRequest) {
   try {
@@ -105,10 +162,12 @@ export async function PATCH(request: NextRequest) {
       action?:
         | "generate"
         | "generate_faces"
+        | "generate_face_slot"
         | "select_face"
         | "lock_face"
         | "unlock_face"
         | "assign_media";
+      slotIndex?: number;
       facePath?: string;
       mediaPath?: string;
       targetSlot?: "face" | "sheet";
@@ -159,106 +218,182 @@ export async function PATCH(request: NextRequest) {
         .run();
     }
 
-    const project = db
-      .select()
-      .from(projects)
-      .where(eq(projects.id, existing.projectId))
-      .get()!;
-    const meta = parseProjectMeta(project.paletteJson);
-    const currentAssetMeta = meta.assetMeta?.[existing.id] ?? {
-      entityKind:
-        existing.type === "animal_sheet"
-          ? "animal"
-          : existing.type === "location_plate"
-            ? "location"
-            : existing.type === "prop_sheet"
-              ? "prop"
-              : "human",
-      episodeNumbers: [1],
-      faceCandidates: [],
-      selectedFaceCandidate: null,
-      lockedFacePath: null,
-      historyPaths: [],
+    const getLatestMeta = () => {
+      const proj = db
+        .select()
+        .from(projects)
+        .where(eq(projects.id, existing.projectId))
+        .get()!;
+      const parsed = parseProjectMeta(proj.paletteJson);
+      const entry = parsed.assetMeta?.[existing.id] ?? {
+        entityKind:
+          existing.type === "animal_sheet"
+            ? "animal"
+            : existing.type === "location_plate"
+              ? "location"
+              : existing.type === "prop_sheet"
+                ? "prop"
+                : "human",
+        episodeNumbers: [1],
+        faceCandidates: [],
+        selectedFaceCandidate: null,
+        lockedFacePath: null,
+        historyPaths: [],
+      };
+      return { proj, parsed, entry };
     };
 
-    const saveAssetMeta = (nextEntry: typeof currentAssetMeta) => {
-      meta.assetMeta = {
-        ...(meta.assetMeta ?? {}),
+    const saveAssetMeta = (
+      updater: (
+        prev: ReturnType<typeof getLatestMeta>["entry"]
+      ) => ReturnType<typeof getLatestMeta>["entry"]
+    ) => {
+      const { proj, parsed, entry } = getLatestMeta();
+      const nextEntry = updater(entry);
+      parsed.assetMeta = {
+        ...(parsed.assetMeta ?? {}),
         [existing.id]: nextEntry,
       };
       db.update(projects)
-        .set({ paletteJson: JSON.stringify(meta) })
-        .where(eq(projects.id, project.id))
+        .set({ paletteJson: JSON.stringify(parsed) })
+        .where(eq(projects.id, proj.id))
         .run();
+      return nextEntry;
     };
 
-    // Action 1: Generate 4 Face Portrait Candidates for Human Character Picker
+    const { proj: project, parsed: meta, entry: currentAssetMeta } =
+      getLatestMeta();
+    const imageProvider: ImageProviderId = meta.imageProvider ?? "openrouter";
+    const openrouterModel: OpenRouterImageModelId =
+      meta.openrouterImageModel ?? "meta/muse-image-2";
+    const teinModel: ImageModelId =
+      (project.defaultImageModel as ImageModelId) ?? "nano_banana_3";
+    const activeModelId =
+      imageProvider === "openrouter" ? openrouterModel : teinModel;
+
+    // Action 1a: Generate a single streaming face portrait slot (0..3)
+    if (body.action === "generate_face_slot") {
+      const slotIndex = Math.min(3, Math.max(0, Number(body.slotIndex ?? 0)));
+      const refreshed = db
+        .select()
+        .from(assets)
+        .where(eq(assets.id, body.id))
+        .get()!;
+
+      const faceAssetKey = `${refreshed.id}_face_${slotIndex + 1}_${Date.now().toString().slice(-5)}`;
+      const facePrompt = `Close-up casting face portrait ONLY (head and shoulders, neutral studio grey backdrop, zero text, zero split panels) for ${refreshed.label}. ${refreshed.actingProfile || refreshed.imagePrompt || ""}. ${FACE_ANGLE_FRAMINGS[slotIndex]}.`;
+
+      const dispatch = await dispatchStage2Image({
+        imageProvider,
+        openrouterModel,
+        teinModel,
+        prompt: facePrompt,
+        aspectRatio: "3:4",
+        projectId: refreshed.projectId,
+        assetId: faceAssetKey,
+        seed: Math.floor(Math.random() * 1_000_000) + slotIndex * 97,
+      });
+
+      db.insert(jobs)
+        .values({
+          id: `job_${crypto.randomUUID().slice(0, 8)}`,
+          provider: dispatch.provider,
+          providerJobId: dispatch.providerJobId,
+          queueTier: "standard",
+          targetType: "asset",
+          targetId: refreshed.id,
+          status: dispatch.status,
+          errorMessage: null,
+          createdAt: Date.now(),
+        })
+        .run();
+
+      if (dispatch.localFilePath) {
+        const savedPath = dispatch.localFilePath;
+        saveAssetMeta((prev) => {
+          const nextCandidates = [...(prev.faceCandidates ?? [])];
+          while (nextCandidates.length < 4) nextCandidates.push("");
+          nextCandidates[slotIndex] = savedPath;
+          return {
+            ...prev,
+            faceCandidates: nextCandidates,
+            selectedFaceCandidate: prev.selectedFaceCandidate || savedPath,
+            lockedFacePath: null,
+            historyPaths: [savedPath, ...(prev.historyPaths ?? [])].slice(
+              0,
+              24
+            ),
+          };
+        });
+      }
+
+      return NextResponse.json({
+        ok: true,
+        slotIndex,
+        facePath: dispatch.localFilePath,
+        costUsd: dispatch.costUsd,
+        provider: dispatch.provider,
+        simulated: dispatch.simulated ?? false,
+      });
+    }
+
+    // Action 1b: Generate 4 Face Portrait Candidates in Parallel
     if (body.action === "generate_faces") {
       const refreshed = db
         .select()
         .from(assets)
         .where(eq(assets.id, body.id))
         .get()!;
-      const imageModel: ImageModelId =
-        (project.defaultImageModel as ImageModelId) ?? "nano_banana_3";
 
-      const totalBatchCost = estimateImageCostUsd(imageModel) * 4;
+      const totalBatchCost = estimateImageCostUsd(activeModelId) * 4;
       enforceSpendGuard(totalBatchCost);
 
-      const angleFramings = [
-        "Option 1: Direct eye-level neutral portrait, soft 5200K key light, sharp catchlights",
-        "Option 2: Subtle three-quarter left turn, sculpted cheekbone shadow, natural skin detail",
-        "Option 3: Subtle three-quarter right turn, poised micro-expression, clean studio grey",
-        "Option 4: Tight close-up portrait, intense composed gaze, cinematic portrait lens",
-      ];
+      const results = await Promise.all(
+        FACE_ANGLE_FRAMINGS.map(async (framing, i) => {
+          const faceAssetKey = `${refreshed.id}_face_${i + 1}_${Date.now().toString().slice(-5)}`;
+          const facePrompt = `Close-up casting face portrait ONLY (head and shoulders, neutral studio grey backdrop, zero text, zero split panels) for ${refreshed.label}. ${refreshed.actingProfile || refreshed.imagePrompt || ""}. ${framing}.`;
 
-      const facePaths: string[] = [];
-      for (let i = 0; i < 4; i++) {
-        const faceAssetKey = `${refreshed.id}_face_${i + 1}_${Date.now().toString().slice(-4)}`;
-        const facePrompt = `Close-up casting face portrait ONLY (head and shoulders, neutral studio grey backdrop, zero text, zero split panels) for ${refreshed.label}. ${refreshed.actingProfile || refreshed.imagePrompt || ""}. ${angleFramings[i]}.`;
-
-        const dispatch = await dispatchTeinImage(
-          {
-            provider: "tein",
-            model: imageModel,
+          const dispatch = await dispatchStage2Image({
+            imageProvider,
+            openrouterModel,
+            teinModel,
             prompt: facePrompt,
             aspectRatio: "3:4",
-          },
-          {
             projectId: refreshed.projectId,
             assetId: faceAssetKey,
-          }
-        );
+            seed: Math.floor(Math.random() * 1_000_000) + i * 97,
+          });
 
-        db.insert(jobs)
-          .values({
-            id: `job_${crypto.randomUUID().slice(0, 8)}`,
-            provider: "tein",
-            providerJobId: dispatch.providerJobId,
-            queueTier: "standard",
-            targetType: "asset",
-            targetId: refreshed.id,
-            status: dispatch.status,
-            errorMessage: null,
-            createdAt: Date.now(),
-          })
-          .run();
+          db.insert(jobs)
+            .values({
+              id: `job_${crypto.randomUUID().slice(0, 8)}`,
+              provider: dispatch.provider,
+              providerJobId: dispatch.providerJobId,
+              queueTier: "standard",
+              targetType: "asset",
+              targetId: refreshed.id,
+              status: dispatch.status,
+              errorMessage: null,
+              createdAt: Date.now(),
+            })
+            .run();
 
-        if (dispatch.localFilePath) {
-          facePaths.push(dispatch.localFilePath);
-        }
-      }
+          return dispatch.localFilePath ?? "";
+        })
+      );
 
-      saveAssetMeta({
-        ...currentAssetMeta,
+      const facePaths = results.filter(Boolean);
+
+      saveAssetMeta((prev) => ({
+        ...prev,
         faceCandidates: facePaths,
         selectedFaceCandidate: facePaths[0] ?? null,
         lockedFacePath: null,
-        historyPaths: [
-          ...facePaths,
-          ...(currentAssetMeta.historyPaths ?? []),
-        ].slice(0, 24),
-      });
+        historyPaths: [...facePaths, ...(prev.historyPaths ?? [])].slice(
+          0,
+          24
+        ),
+      }));
 
       return NextResponse.json({
         ok: true,
@@ -267,53 +402,54 @@ export async function PATCH(request: NextRequest) {
     }
 
     if (body.action === "select_face" && body.facePath) {
-      saveAssetMeta({
-        ...currentAssetMeta,
+      saveAssetMeta((prev) => ({
+        ...prev,
         selectedFaceCandidate: body.facePath,
-      });
+      }));
       return NextResponse.json({ ok: true });
     }
 
     if (body.action === "lock_face" && body.facePath) {
-      saveAssetMeta({
-        ...currentAssetMeta,
+      saveAssetMeta((prev) => ({
+        ...prev,
         selectedFaceCandidate: body.facePath,
         lockedFacePath: body.facePath,
-      });
+      }));
       return NextResponse.json({ ok: true });
     }
 
     if (body.action === "unlock_face") {
-      saveAssetMeta({
-        ...currentAssetMeta,
+      saveAssetMeta((prev) => ({
+        ...prev,
         lockedFacePath: null,
-      });
+      }));
       return NextResponse.json({ ok: true });
     }
 
     if (body.action === "assign_media" && body.mediaPath) {
+      const assignedPath = body.mediaPath;
       if (body.targetSlot === "face") {
-        saveAssetMeta({
-          ...currentAssetMeta,
-          selectedFaceCandidate: body.mediaPath,
-          lockedFacePath: body.mediaPath,
-          historyPaths: [
-            body.mediaPath,
-            ...(currentAssetMeta.historyPaths ?? []),
-          ].slice(0, 24),
-        });
+        saveAssetMeta((prev) => ({
+          ...prev,
+          selectedFaceCandidate: assignedPath,
+          lockedFacePath: assignedPath,
+          historyPaths: [assignedPath, ...(prev.historyPaths ?? [])].slice(
+            0,
+            24
+          ),
+        }));
       } else {
         db.update(assets)
-          .set({ localFilePath: body.mediaPath, isLocked: 1 })
+          .set({ localFilePath: assignedPath, isLocked: 1 })
           .where(eq(assets.id, existing.id))
           .run();
-        saveAssetMeta({
-          ...currentAssetMeta,
-          historyPaths: [
-            body.mediaPath,
-            ...(currentAssetMeta.historyPaths ?? []),
-          ].slice(0, 24),
-        });
+        saveAssetMeta((prev) => ({
+          ...prev,
+          historyPaths: [assignedPath, ...(prev.historyPaths ?? [])].slice(
+            0,
+            24
+          ),
+        }));
       }
       const updated = db
         .select()
@@ -331,7 +467,6 @@ export async function PATCH(request: NextRequest) {
         .where(eq(assets.id, body.id))
         .get()!;
 
-      // If human character had a selected face candidate not yet locked, lock it automatically on Main Sheet generation
       const chosenFace =
         body.facePath ||
         currentAssetMeta.lockedFacePath ||
@@ -345,33 +480,27 @@ export async function PATCH(request: NextRequest) {
           ? "16:9"
           : ((project.defaultAspectRatio as AspectRatio) ?? "9:16");
 
-      const imageModel: ImageModelId =
-        (project.defaultImageModel as ImageModelId) ?? "nano_banana_3";
-
       const compiledPrompt =
         refreshed.type === "location_plate" &&
         (refreshed.landmarkLeft || refreshed.landmarkRight)
           ? `${refreshed.imagePrompt || refreshed.label}\nASYMMETRIC ANTI-FLIP LANDMARKS — LEFT SIDE: ${refreshed.landmarkLeft || "Distinct left anchor"}. RIGHT SIDE: ${refreshed.landmarkRight || "Distinct right anchor"}.`
           : refreshed.imagePrompt || refreshed.label;
 
-      const dispatch = await dispatchTeinImage(
-        {
-          provider: "tein",
-          model: imageModel,
-          prompt: compiledPrompt,
-          aspectRatio,
-          referenceImages: chosenFace ? [chosenFace] : [],
-        },
-        {
-          projectId: refreshed.projectId,
-          assetId: `${refreshed.id}_sheet_${Date.now().toString().slice(-4)}`,
-        }
-      );
+      const dispatch = await dispatchStage2Image({
+        imageProvider,
+        openrouterModel,
+        teinModel,
+        prompt: compiledPrompt,
+        aspectRatio,
+        referenceImages: chosenFace ? [chosenFace] : [],
+        projectId: refreshed.projectId,
+        assetId: `${refreshed.id}_sheet_${Date.now().toString().slice(-5)}`,
+      });
 
       db.insert(jobs)
         .values({
           id: `job_${crypto.randomUUID().slice(0, 8)}`,
-          provider: "tein",
+          provider: dispatch.provider,
           providerJobId: dispatch.providerJobId,
           queueTier: "standard",
           targetType: "asset",
@@ -383,19 +512,17 @@ export async function PATCH(request: NextRequest) {
         .run();
 
       if (dispatch.localFilePath) {
+        const sheetPath = dispatch.localFilePath;
         db.update(assets)
-          .set({ localFilePath: dispatch.localFilePath, isLocked: 1 })
+          .set({ localFilePath: sheetPath, isLocked: 1 })
           .where(eq(assets.id, refreshed.id))
           .run();
 
-        saveAssetMeta({
-          ...currentAssetMeta,
+        saveAssetMeta((prev) => ({
+          ...prev,
           lockedFacePath: chosenFace,
-          historyPaths: [
-            dispatch.localFilePath,
-            ...(currentAssetMeta.historyPaths ?? []),
-          ].slice(0, 24),
-        });
+          historyPaths: [sheetPath, ...(prev.historyPaths ?? [])].slice(0, 24),
+        }));
       }
 
       const updated = db

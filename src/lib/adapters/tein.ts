@@ -54,7 +54,7 @@ const TEIN_VIDEO_MODEL_MAP: Record<
   },
 };
 
-const TEIN_IMAGE_MODEL_MAP: Record<ImageGenerationRequest["model"], string> = {
+const TEIN_IMAGE_MODEL_MAP: Record<string, string> = {
   nano_banana_3: "nano-banana-3",
   seedream_5_5: "seedream-5.5",
   gpt_image_2_6: "gpt-image-2.6",
@@ -79,7 +79,10 @@ export async function dispatchTeinImage(
   // Mandatory Spend Guard check BEFORE any API dispatch
   enforceSpendGuard(estimatedCost);
 
-  const normalized = normalizeImageAspectRatio(req.aspectRatio, req.model);
+  const normalized = normalizeImageAspectRatio(
+    req.aspectRatio,
+    req.model as Parameters<typeof normalizeImageAspectRatio>[1]
+  );
   const apiKey = process.env.TEIN_API_KEY;
   const baseUrl = process.env.TEIN_BASE_URL || "https://api.tein.ai/v1";
 

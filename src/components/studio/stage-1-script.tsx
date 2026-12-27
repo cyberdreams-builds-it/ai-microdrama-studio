@@ -12,7 +12,11 @@ import {
 } from "lucide-react";
 import type { ProjectRow } from "@/db/schema";
 import { cn } from "@/lib/utils";
-import { formatTimerMmSs } from "@/types/studio";
+import {
+  formatTimerMmSs,
+  type PacingTarget,
+  parseProjectMeta,
+} from "@/types/studio";
 
 export interface LiveAnalysisTelemetry {
   running: boolean;
@@ -22,6 +26,13 @@ export interface LiveAnalysisTelemetry {
   elapsedSec: number;
 }
 
+const PACING_OPTIONS: { value: PacingTarget; label: string }[] = [
+  { value: "auto", label: "Auto (60–90s)" },
+  { value: "short", label: "Short (45–60s)" },
+  { value: "extended", label: "Extended (2–3 min)" },
+  { value: "exact", label: "Exact Count" },
+];
+
 interface Stage1ScriptProps {
   project: ProjectRow;
   telemetry: LiveAnalysisTelemetry;
@@ -29,7 +40,10 @@ interface Stage1ScriptProps {
     sourceText?: string;
     auditMd?: string;
   }) => Promise<void>;
-  onStartAnalyze: (sourceText: string) => Promise<string | null>;
+  onStartAnalyze: (
+    sourceText: string,
+    options: { pacingTarget: PacingTarget; exactEpisodeCount?: number }
+  ) => Promise<string | null>;
   onTogglePauseAnalyze: () => void;
   onOpenTransitionModal: () => void;
 }
@@ -42,8 +56,19 @@ export function Stage1Script({
   onTogglePauseAnalyze,
   onOpenTransitionModal,
 }: Stage1ScriptProps) {
+  const projectMeta = React.useMemo(
+    () => parseProjectMeta(project.paletteJson),
+    [project.paletteJson]
+  );
+
   const [sourceText, setSourceText] = React.useState(project.sourceText || "");
   const [auditMd, setAuditMd] = React.useState(project.auditMd || "");
+  const [pacingTarget, setPacingTarget] = React.useState<PacingTarget>(
+    projectMeta.pacingTarget ?? "auto"
+  );
+  const [exactEpisodeCount, setExactEpisodeCount] = React.useState<number>(
+    projectMeta.exactEpisodeCount ?? 3
+  );
   const [activeTab, setActiveTab] = React.useState<"manuscript" | "audit">(
     "manuscript"
   );
@@ -54,6 +79,13 @@ export function Stage1Script({
     setSourceText(project.sourceText || "");
     setAuditMd(project.auditMd || "");
   }, [project.id, project.sourceText, project.auditMd]);
+
+  React.useEffect(() => {
+    setPacingTarget(projectMeta.pacingTarget ?? "auto");
+    if (projectMeta.exactEpisodeCount) {
+      setExactEpisodeCount(projectMeta.exactEpisodeCount);
+    }
+  }, [project.id, projectMeta.pacingTarget, projectMeta.exactEpisodeCount]);
 
   const hasAudit = Boolean(auditMd.trim()) && !telemetry.running;
 
@@ -90,7 +122,11 @@ export function Stage1Script({
 
   const handleAnalyzeClick = async () => {
     if (!sourceText.trim() || telemetry.running) return;
-    const generated = await onStartAnalyze(sourceText);
+    const generated = await onStartAnalyze(sourceText, {
+      pacingTarget,
+      exactEpisodeCount:
+        pacingTarget === "exact" ? exactEpisodeCount : undefined,
+    });
     if (generated) {
       setAuditMd(generated);
     }
@@ -259,7 +295,7 @@ export function Stage1Script({
             </div>
 
             {/* Post-Analysis switches primary CTA to `Continue to Cast & Sets →` */}
-            <div className="mt-7 flex justify-center">
+            <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
               {hasAudit ? (
                 <motion.button
                   type="button"
@@ -272,22 +308,66 @@ export function Stage1Script({
                   <span>Continue to Cast &amp; Sets →</span>
                 </motion.button>
               ) : (
-                <motion.button
-                  type="button"
-                  whileHover={{ y: -1 }}
-                  whileTap={{ scale: 0.97 }}
-                  transition={{ type: "spring", stiffness: 400, damping: 28 }}
-                  disabled={telemetry.running || !sourceText.trim()}
-                  onClick={() => void handleAnalyzeClick()}
-                  className="inline-flex h-10 items-center gap-2 rounded-full bg-[#e2e8f0] px-7 text-xs font-semibold text-[#050811] shadow-[0_0_26px_rgba(52,211,153,0.18)] transition-colors hover:bg-white disabled:pointer-events-none disabled:opacity-45"
-                >
-                  <Sparkles className="h-4 w-4 text-[#050811]" />
-                  <span>
-                    {telemetry.running
-                      ? `Analyzing (${telemetry.percent}%)...`
-                      : "Analyze Script with Co-Director →"}
-                  </span>
-                </motion.button>
+                <>
+                  <div
+                    role="group"
+                    aria-label="Episode pacing target"
+                    className="inline-flex flex-wrap items-center gap-1 rounded-full border border-[rgba(148,179,224,0.18)] bg-[#0b1120] p-1"
+                  >
+                    {PACING_OPTIONS.map((opt) => {
+                      const active = pacingTarget === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          disabled={telemetry.running}
+                          onClick={() => setPacingTarget(opt.value)}
+                          className={cn(
+                            "rounded-full px-3 py-1.5 text-[11px] font-medium transition-colors whitespace-nowrap",
+                            active
+                              ? "bg-blue-500/20 text-blue-100 border border-[rgba(147,197,253,0.4)]"
+                              : "border border-transparent text-[#94a3b8] hover:text-[#f1f5f9]"
+                          )}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                    {pacingTarget === "exact" && (
+                      <input
+                        type="number"
+                        min={1}
+                        max={20}
+                        aria-label="Exact episode count"
+                        value={exactEpisodeCount}
+                        onChange={(e) => {
+                          const v = Number.parseInt(e.target.value, 10);
+                          if (!Number.isNaN(v)) {
+                            setExactEpisodeCount(Math.min(20, Math.max(1, v)));
+                          }
+                        }}
+                        className="ml-0.5 mr-1 h-6 w-12 rounded-full border border-[rgba(147,197,253,0.4)] bg-[#050811] text-center font-mono text-[11px] text-[#f1f5f9] focus:outline-none"
+                      />
+                    )}
+                  </div>
+
+                  <motion.button
+                    type="button"
+                    whileHover={{ y: -1 }}
+                    whileTap={{ scale: 0.97 }}
+                    transition={{ type: "spring", stiffness: 400, damping: 28 }}
+                    disabled={telemetry.running || !sourceText.trim()}
+                    onClick={() => void handleAnalyzeClick()}
+                    className="inline-flex h-10 items-center gap-2 rounded-full bg-[#e2e8f0] px-7 text-xs font-semibold text-[#050811] shadow-[0_0_26px_rgba(52,211,153,0.18)] transition-colors hover:bg-white disabled:pointer-events-none disabled:opacity-45"
+                  >
+                    <Sparkles className="h-4 w-4 text-[#050811]" />
+                    <span>
+                      {telemetry.running
+                        ? `Analyzing (${telemetry.percent}%)...`
+                        : "Analyze Script with Co-Director →"}
+                    </span>
+                  </motion.button>
+                </>
               )}
             </div>
           </motion.div>

@@ -35,6 +35,9 @@ import {
   type AspectRatio,
   IMAGE_MODELS,
   type ImageModelId,
+  type ImageProviderId,
+  OPENROUTER_IMAGE_MODELS,
+  type OpenRouterImageModelId,
   type QueueTier,
   VIDEO_MODELS,
   type VideoModelId,
@@ -62,6 +65,10 @@ interface TopBarProps {
     defaultVideoModel?: VideoModelId;
     visualLook?: string;
   }) => Promise<void>;
+  onUpdateProjectMeta: (patch: {
+    imageProvider?: ImageProviderId;
+    openrouterImageModel?: OpenRouterImageModelId;
+  }) => Promise<void>;
   onUpdateSettings: (patch: {
     maxSessionSpendUsd?: number;
     resetSessionSpend?: boolean;
@@ -79,6 +86,7 @@ export function TopBar({
   scriptTimerSec,
   castTimerSec,
   onUpdateProjectDefaults,
+  onUpdateProjectMeta,
   onUpdateSettings,
   settingsOpen,
   setSettingsOpen,
@@ -451,13 +459,13 @@ export function TopBar({
 
                   <div className="space-y-1.5">
                     <label className="text-xs font-medium text-[#cbd5e1]">
-                      Default Image Model
+                      Image Provider
                     </label>
                     <Select
-                      value={activeProject.defaultImageModel}
+                      value={meta.imageProvider ?? "openrouter"}
                       onValueChange={(val) =>
-                        onUpdateProjectDefaults({
-                          defaultImageModel: val as ImageModelId,
+                        onUpdateProjectMeta({
+                          imageProvider: val as ImageProviderId,
                         })
                       }
                     >
@@ -466,15 +474,76 @@ export function TopBar({
                       </SelectTrigger>
                       <SelectContent>
                         <SelectGroup>
-                          <SelectLabel>Image Adapters</SelectLabel>
-                          {IMAGE_MODELS.map((m) => (
-                            <SelectItem key={m.id} value={m.id}>
-                              {m.label}
-                            </SelectItem>
-                          ))}
+                          <SelectLabel>Stage 2 Image Backend</SelectLabel>
+                          <SelectItem value="openrouter">
+                            OpenRouter (Testing)
+                          </SelectItem>
+                          <SelectItem value="tein">
+                            Tein (Production)
+                          </SelectItem>
                         </SelectGroup>
                       </SelectContent>
                     </Select>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-[#cbd5e1]">
+                      {(meta.imageProvider ?? "openrouter") === "openrouter"
+                        ? "OpenRouter Image Model"
+                        : "Tein Image Model"}
+                    </label>
+                    {(meta.imageProvider ?? "openrouter") === "openrouter" ? (
+                      <Select
+                        value={
+                          meta.openrouterImageModel ?? "meta/muse-image-2"
+                        }
+                        onValueChange={(val) =>
+                          onUpdateProjectMeta({
+                            openrouterImageModel:
+                              val as OpenRouterImageModelId,
+                          })
+                        }
+                      >
+                        <SelectTrigger>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectGroup>
+                            <SelectLabel>
+                              OpenRouter /api/v1/images
+                            </SelectLabel>
+                            {OPENROUTER_IMAGE_MODELS.map((m) => (
+                              <SelectItem key={m.id} value={m.id}>
+                                {m.label}
+                              </SelectItem>
+                            ))}
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
+                    ) : (
+                      <Select
+                        value={activeProject.defaultImageModel}
+                        onValueChange={(val) =>
+                          onUpdateProjectDefaults({
+                            defaultImageModel: val as ImageModelId,
+                          })
+                        }
+                      >
+                        <SelectTrigger>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectGroup>
+                            <SelectLabel>Tein Image Adapters</SelectLabel>
+                            {IMAGE_MODELS.map((m) => (
+                              <SelectItem key={m.id} value={m.id}>
+                                {m.label}
+                              </SelectItem>
+                            ))}
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
+                    )}
                   </div>
                 </div>
               )}

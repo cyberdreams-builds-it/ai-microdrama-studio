@@ -77,10 +77,17 @@ const VIDEO_RATE_PER_SEC_USD: Record<
 };
 
 const IMAGE_RATE_USD: Record<string, number> = {
+  // Tein production IDs
   nano_banana_3: 0.04,
   seedream_5_5: 0.035,
   gpt_image_2_6: 0.06,
   muse_image_2: 0.04,
+  // OpenRouter testing IDs (POST /api/v1/images)
+  "meta/muse-image-2": 0.01,
+  "bytedance-seed/seedream-5-5": 0.035,
+  "google/gemini-nano-banana-2.1": 0.03,
+  "google/gemini-nano-banana-3": 0.04,
+  "openai/gpt-image-2.6-flare": 0.06,
 };
 
 const AUDIO_RATE_USD: Record<

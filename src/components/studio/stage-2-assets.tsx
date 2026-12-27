@@ -60,6 +60,10 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import type { AssetRow, EpisodeRow, ProjectRow } from "@/db/schema";
+import {
+  IMAGE_MODELS,
+  OPENROUTER_IMAGE_MODELS,
+} from "@/lib/adapters/types";
 import { estimateImageCostUsd } from "@/lib/pricing";
 import { cn, formatUsd } from "@/lib/utils";
 import {
@@ -103,6 +107,15 @@ interface Stage2AssetsProps {
   ) => Promise<void>;
   onDeleteAsset: (id: string) => Promise<void>;
   onEditWithCoDirector: (attachment: CoDirectorAttachment) => void;
+  onConfirmBatch: (
+    confirmMeta: {
+      title: string;
+      estimatedCostUsd: number;
+      providerLabel: string;
+    },
+    actionFn: () => Promise<void>
+  ) => Promise<void>;
+  onOpenSettings: () => void;
   onRefresh: () => Promise<void>;
   onAdvanceStage: (stage: StudioStage) => void;
 }
@@ -120,6 +133,8 @@ export function Stage2Assets({
   onMutateAsset,
   onDeleteAsset,
   onEditWithCoDirector,
+  onConfirmBatch,
+  onOpenSettings,
   onRefresh,
   onAdvanceStage,
 }: Stage2AssetsProps) {
@@ -196,7 +211,25 @@ export function Stage2Assets({
   );
   const propAssets = primaryAssets.filter((a) => a.type === "prop_sheet");
 
-  const singleSheetCost = estimateImageCostUsd(project.defaultImageModel);
+  const imageProvider = projectMeta.imageProvider ?? "openrouter";
+  const openrouterModelId =
+    projectMeta.openrouterImageModel ?? "meta/muse-image-2";
+  const activeImageModelId =
+    imageProvider === "openrouter"
+      ? openrouterModelId
+      : project.defaultImageModel;
+  const activeProviderLabel =
+    imageProvider === "openrouter"
+      ? `OpenRouter · ${
+          OPENROUTER_IMAGE_MODELS.find((m) => m.id === openrouterModelId)
+            ?.shortLabel ?? "Muse Image 2"
+        }`
+      : `Tein · ${
+          IMAGE_MODELS.find((m) => m.id === project.defaultImageModel)?.label ??
+          "Nano Banana 3"
+        }`;
+
+  const singleSheetCost = estimateImageCostUsd(activeImageModelId);
   const fourFacesCost = Number((singleSheetCost * 4).toFixed(2));
 
   const ungeneratedPrimary = primaryAssets.filter((a) => !a.localFilePath);
@@ -364,6 +397,16 @@ export function Stage2Assets({
                 </SelectGroup>
               </SelectContent>
             </Select>
+
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              title="Change Stage 2 image provider or model in Settings"
+              className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[rgba(147,197,253,0.3)] bg-blue-500/10 px-3 text-[11px] font-medium text-blue-200 transition-colors hover:border-[rgba(147,197,253,0.55)] hover:bg-blue-500/20"
+            >
+              <Sparkles className="h-3 w-3 text-blue-300" />
+              <span>{activeProviderLabel}</span>
+            </button>
           </div>
 
           <div className="flex items-center gap-2.5">
@@ -596,6 +639,7 @@ export function Stage2Assets({
                           variants={childVariants}
                           kind="animal"
                           singleCostUsd={singleSheetCost}
+                          providerLabel={activeProviderLabel}
                           isGenerating={generatingAssetIds.includes(char.id)}
                           onSetGenerating={(act) =>
                             onSetAssetGenerating(char.id, act)
@@ -640,11 +684,14 @@ export function Stage2Assets({
                         }
                         singleSheetCostUsd={singleSheetCost}
                         fourFacesCostUsd={fourFacesCost}
+                        providerLabel={activeProviderLabel}
                         isGenerating={generatingAssetIds.includes(char.id)}
                         onSetGenerating={(act) =>
                           onSetAssetGenerating(char.id, act)
                         }
                         onMutate={onMutateAsset}
+                        onConfirmBatch={onConfirmBatch}
+                        onRefresh={onRefresh}
                         onCreateVariant={async (variantLabel) => {
                           await onCreateAsset({
                             type: "character_variant",
@@ -698,6 +745,7 @@ export function Stage2Assets({
                         variants={childVariants}
                         kind="location"
                         singleCostUsd={singleSheetCost}
+                        providerLabel={activeProviderLabel}
                         isGenerating={generatingAssetIds.includes(loc.id)}
                         onSetGenerating={(act) =>
                           onSetAssetGenerating(loc.id, act)
@@ -753,6 +801,7 @@ export function Stage2Assets({
                         variants={childVariants}
                         kind="prop"
                         singleCostUsd={singleSheetCost}
+                        providerLabel={activeProviderLabel}
                         isGenerating={generatingAssetIds.includes(prop.id)}
                         onSetGenerating={(act) =>
                           onSetAssetGenerating(prop.id, act)
@@ -877,9 +926,12 @@ function HumanCharacterCard({
   episodeLabel,
   singleSheetCostUsd,
   fourFacesCostUsd,
+  providerLabel,
   isGenerating,
   onSetGenerating,
   onMutate,
+  onConfirmBatch,
+  onRefresh,
   onCreateVariant,
   onDelete,
   onOpenMediaPicker,
@@ -892,9 +944,12 @@ function HumanCharacterCard({
   episodeLabel: string;
   singleSheetCostUsd: number;
   fourFacesCostUsd: number;
+  providerLabel: string;
   isGenerating: boolean;
   onSetGenerating: (active: boolean) => void;
   onMutate: Stage2AssetsProps["onMutateAsset"];
+  onConfirmBatch: Stage2AssetsProps["onConfirmBatch"];
+  onRefresh: () => Promise<void>;
   onCreateVariant: (label: string) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
   onOpenMediaPicker: (targetSlot: "face" | "sheet") => void;
@@ -902,6 +957,15 @@ function HumanCharacterCard({
   onEditWithCoDirector: (att: CoDirectorAttachment) => void;
 }) {
   const [generatingFaces, setGeneratingFaces] = React.useState(false);
+  const [streamingSlots, setStreamingSlots] = React.useState<
+    (string | null)[]
+  >([null, null, null, null]);
+  const [slotErrors, setSlotErrors] = React.useState<(string | null)[]>([
+    null,
+    null,
+    null,
+    null,
+  ]);
   const [generatingSheet, setGeneratingSheet] = React.useState(false);
   const [manualOpen, setManualOpen] = React.useState(false);
   const [historyOpen, setHistoryOpen] = React.useState(false);
@@ -931,25 +995,77 @@ function HumanCharacterCard({
         : "No faces yet";
 
   const handleGenerate4Faces = async () => {
-    cancelRef.current = false;
-    setGeneratingFaces(true);
-    onSetGenerating(true);
-    try {
-      await onMutate(
-        asset.id,
-        { action: "generate_faces" },
-        {
-          title: `Generate 4 Face Options: ${asset.label}`,
-          estimatedCostUsd: fourFacesCostUsd,
-          providerLabel: "Tein · 4× Portrait Batch",
+    await onConfirmBatch(
+      {
+        title: `Generate 4 Face Options: ${asset.label}`,
+        estimatedCostUsd: fourFacesCostUsd,
+        providerLabel: `${providerLabel} · 4× Portrait Batch`,
+      },
+      async () => {
+        cancelRef.current = false;
+        setStreamingSlots([null, null, null, null]);
+        setSlotErrors([null, null, null, null]);
+        setGeneratingFaces(true);
+        onSetGenerating(true);
+
+        try {
+          await Promise.all(
+            [0, 1, 2, 3].map(async (slotIndex) => {
+              try {
+                const res = await fetch("/api/assets", {
+                  method: "PATCH",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    id: asset.id,
+                    action: "generate_face_slot",
+                    slotIndex,
+                  }),
+                });
+                if (!res.ok) {
+                  const payload = (await res
+                    .json()
+                    .catch(() => ({}))) as { error?: string };
+                  if (!cancelRef.current) {
+                    setSlotErrors((prev) => {
+                      const next = [...prev];
+                      next[slotIndex] =
+                        payload.error || `Slot ${slotIndex + 1} failed (${res.status})`;
+                      return next;
+                    });
+                  }
+                  return;
+                }
+                const data = (await res.json()) as { facePath?: string };
+                if (!cancelRef.current && data.facePath) {
+                  setStreamingSlots((prev) => {
+                    const next = [...prev];
+                    next[slotIndex] = data.facePath!;
+                    return next;
+                  });
+                }
+              } catch (err) {
+                if (!cancelRef.current) {
+                  setSlotErrors((prev) => {
+                    const next = [...prev];
+                    next[slotIndex] =
+                      err instanceof Error ? err.message : "Network error";
+                    return next;
+                  });
+                }
+              }
+            })
+          );
+          if (!cancelRef.current) {
+            await onRefresh();
+          }
+        } finally {
+          if (!cancelRef.current) {
+            setGeneratingFaces(false);
+            onSetGenerating(false);
+          }
         }
-      );
-    } finally {
-      if (!cancelRef.current) {
-        setGeneratingFaces(false);
-        onSetGenerating(false);
       }
-    }
+    );
   };
 
   const handleGenerateMainSheet = async () => {
@@ -971,7 +1087,7 @@ function HumanCharacterCard({
         {
           title: `Generate Main Sheet: ${asset.label}`,
           estimatedCostUsd: singleSheetCostUsd,
-          providerLabel: "Tein · 3-View Reference Sheet",
+          providerLabel: `${providerLabel} · 3-View Reference Sheet`,
         }
       );
     } finally {
@@ -1061,17 +1177,48 @@ function HumanCharacterCard({
             </button>
           </div>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            {[1, 2, 3, 4].map((idx) => (
-              <div
-                key={idx}
-                className="flex aspect-[3/4] animate-pulse flex-col items-center justify-center rounded-xl border border-[rgba(147,197,253,0.2)] bg-[#050811]/90"
-              >
-                <Loader2 className="h-5 w-5 animate-spin text-blue-400/70" />
-                <span className="mt-2 text-[11px] text-[#94a3b8]">
-                  Generating {idx}/4
-                </span>
-              </div>
-            ))}
+            {[0, 1, 2, 3].map((slotIdx) => {
+              const streamPath = streamingSlots[slotIdx];
+              const slotErr = slotErrors[slotIdx];
+              return streamPath ? (
+                <div
+                  key={slotIdx}
+                  className="relative aspect-[3/4] overflow-hidden rounded-xl border border-[rgba(147,197,253,0.45)] bg-[#050811]"
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={`/api/media?path=${encodeURIComponent(streamPath)}`}
+                    alt={`Face option ${slotIdx + 1}`}
+                    className="h-full w-full object-cover"
+                  />
+                  <span className="absolute left-2 top-2 rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-medium text-[#34d399] backdrop-blur-md">
+                    Ready {slotIdx + 1}/4
+                  </span>
+                </div>
+              ) : slotErr ? (
+                <div
+                  key={slotIdx}
+                  className="flex aspect-[3/4] flex-col items-center justify-center rounded-xl border border-rose-500/35 bg-rose-950/30 p-3 text-center"
+                >
+                  <span className="text-[11px] font-medium text-rose-200">
+                    Slot {slotIdx + 1} failed
+                  </span>
+                  <span className="mt-1 line-clamp-3 text-[10px] text-rose-300/80">
+                    {slotErr}
+                  </span>
+                </div>
+              ) : (
+                <div
+                  key={slotIdx}
+                  className="flex aspect-[3/4] animate-pulse flex-col items-center justify-center rounded-xl border border-[rgba(147,197,253,0.2)] bg-[#050811]/90"
+                >
+                  <Loader2 className="h-5 w-5 animate-spin text-blue-400/70" />
+                  <span className="mt-2 text-[11px] text-[#94a3b8]">
+                    Generating {slotIdx + 1}/4
+                  </span>
+                </div>
+              );
+            })}
           </div>
         </div>
       ) : lockedFace ? (
@@ -1633,6 +1780,7 @@ function TwoSlotEntityCard({
   variants,
   kind,
   singleCostUsd,
+  providerLabel,
   isGenerating,
   onSetGenerating,
   onMutate,
@@ -1647,6 +1795,7 @@ function TwoSlotEntityCard({
   variants: AssetRow[];
   kind: "animal" | "location" | "prop";
   singleCostUsd: number;
+  providerLabel: string;
   isGenerating: boolean;
   onSetGenerating: (active: boolean) => void;
   onMutate: Stage2AssetsProps["onMutateAsset"];
@@ -1684,7 +1833,7 @@ function TwoSlotEntityCard({
         {
           title: `Generate ${kind === "location" ? "Location Plate" : "Reference Sheet"}: ${asset.label}`,
           estimatedCostUsd: singleCostUsd,
-          providerLabel: "Tein · Reference Render",
+          providerLabel: `${providerLabel} · Reference Render`,
         }
       );
     } finally {

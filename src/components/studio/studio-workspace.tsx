@@ -33,6 +33,7 @@ import {
   type AnalysisChecklistSummary,
   type CoDirectorAttachment,
   type ContinuityLedgerData,
+  type PacingTarget,
   parseProjectMeta,
   type PendingGenerationConfirm,
   type SpendAlertState,
@@ -285,7 +286,8 @@ export function StudioWorkspace({
     null;
 
   const handleStartAnalyze = async (
-    sourceText: string
+    sourceText: string,
+    options: { pacingTarget: PacingTarget; exactEpisodeCount?: number }
   ): Promise<string | null> => {
     if (!activeProject || analysisTelemetry.running) return null;
 
@@ -341,6 +343,8 @@ export function StudioWorkspace({
           projectId: activeProject.id,
           sourceText,
           model: selectedModel,
+          pacingTarget: options.pacingTarget,
+          exactEpisodeCount: options.exactEpisodeCount,
         }),
       });
 
@@ -558,6 +562,32 @@ export function StudioWorkspace({
     }
   };
 
+  const handleSplitEpisode = async (episodeId: string) => {
+    if (!activeProject) return;
+    const res = await fetch("/api/episodes", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: episodeId, action: "split" }),
+    });
+    if (!(await handleApiError(res))) {
+      await refreshStudio(activeProject.id);
+      showToast("Episode split into two");
+    }
+  };
+
+  const handleMergeEpisode = async (episodeId: string) => {
+    if (!activeProject) return;
+    const res = await fetch("/api/episodes", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: episodeId, action: "merge_next" }),
+    });
+    if (!(await handleApiError(res))) {
+      await refreshStudio(activeProject.id);
+      showToast("Merged with next episode");
+    }
+  };
+
   const scriptTimerSec = analysisTelemetry.running
     ? Math.max(1, analysisTelemetry.elapsedSec)
     : projectMeta.analysisElapsedSec && projectMeta.analysisElapsedSec > 0
@@ -580,6 +610,23 @@ export function StudioWorkspace({
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               project: { id: activeProject.id, ...patch },
+            }),
+          });
+          if (!(await handleApiError(res))) {
+            await refreshStudio(activeProject.id);
+          }
+        }}
+        onUpdateProjectMeta={async (patch) => {
+          if (!activeProject) return;
+          const nextMeta = { ...projectMeta, ...patch };
+          const res = await fetch("/api/studio", {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              project: {
+                id: activeProject.id,
+                paletteJson: JSON.stringify(nextMeta),
+              },
             }),
           });
           if (!(await handleApiError(res))) {
@@ -666,6 +713,8 @@ export function StudioWorkspace({
             navigateToStage(3);
           }}
           onCreateEpisode={handleCreateEpisode}
+          onSplitEpisode={handleSplitEpisode}
+          onMergeEpisode={handleMergeEpisode}
           onJumpToStage={navigateToStage}
           onOpenContinuity={() => setContinuityOpen(true)}
         />
@@ -780,6 +829,10 @@ export function StudioWorkspace({
                       setAttachedAsset(attachment);
                       showToast(`Attached "${attachment.label}" to Co-Director`);
                     }}
+                    onConfirmBatch={async (confirmMeta, actionFn) => {
+                      await runWithOptionalConfirm(actionFn, confirmMeta);
+                    }}
+                    onOpenSettings={() => setSettingsOpen(true)}
                     onRefresh={async () => {
                       await refreshStudio(activeProject.id);
                     }}

@@ -4,7 +4,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { assets, episodes, projects } from "@/db/schema";
 import { chatWithCoDirector } from "@/lib/adapters/openrouter";
-import { type AssetV2Meta, parseProjectMeta } from "@/types/studio";
+import {
+  type AssetV2Meta,
+  type PacingTarget,
+  parseProjectMeta,
+} from "@/types/studio";
 
 interface ExtractedEntity {
   name: string;
@@ -27,10 +31,19 @@ const ANIMAL_KEYWORDS =
 
 function deterministicExtract(
   projectTitle: string,
-  manuscript: string
+  manuscript: string,
+  pacingTarget: PacingTarget = "auto",
+  exactEpisodeCount?: number
 ): ExtractedAnalysis {
   const words = manuscript.split(/\s+/).filter(Boolean).length;
-  const epCount = Math.min(8, Math.max(1, Math.ceil(words / 240)));
+  const wordsPerEp =
+    pacingTarget === "short" ? 180 : pacingTarget === "extended" ? 480 : 240;
+  const epCount =
+    pacingTarget === "exact" &&
+    typeof exactEpisodeCount === "number" &&
+    exactEpisodeCount >= 1
+      ? Math.min(20, Math.max(1, Math.round(exactEpisodeCount)))
+      : Math.min(8, Math.max(1, Math.ceil(words / wordsPerEp)));
 
   const paragraphs = manuscript
     .split(/\n{2,}/)
@@ -271,6 +284,8 @@ export async function POST(request: NextRequest) {
       sourceText?: string;
       model?: string;
       elapsedSec?: number;
+      pacingTarget?: PacingTarget;
+      exactEpisodeCount?: number;
     };
 
     if (!body.projectId) {
@@ -307,7 +322,27 @@ export async function POST(request: NextRequest) {
       .where(eq(projects.id, project.id))
       .run();
 
-    const baseExtracted = deterministicExtract(project.title, manuscript);
+    const pacingTarget: PacingTarget = body.pacingTarget ?? "auto";
+    const exactEpisodeCount =
+      typeof body.exactEpisodeCount === "number" && body.exactEpisodeCount >= 1
+        ? Math.min(20, Math.max(1, Math.round(body.exactEpisodeCount)))
+        : undefined;
+
+    const baseExtracted = deterministicExtract(
+      project.title,
+      manuscript,
+      pacingTarget,
+      exactEpisodeCount
+    );
+
+    const pacingInstruction =
+      pacingTarget === "exact" && exactEpisodeCount
+        ? `Split the script into EXACTLY ${exactEpisodeCount} episode${exactEpisodeCount === 1 ? "" : "s"}.`
+        : pacingTarget === "short"
+          ? "Target Short pacing: 45–60s per episode."
+          : pacingTarget === "extended"
+            ? "Target Extended pacing: 2–3 minutes per episode."
+            : "Target Auto pacing: 60–90s per episode.";
 
     // Attempt OpenRouter LLM enrichment via Engine 1 v3.0
     let finalAuditMd = baseExtracted.auditMd;
@@ -319,7 +354,7 @@ export async function POST(request: NextRequest) {
         messages: [
           {
             role: "user",
-            content: `Perform Engine 1 Step 2 (Literary Adaptation Audit) and Step 3 (Serialized Episode Map) on "${project.title}". Also return a JSON block fenced in \`\`\`json ... \`\`\` with shape {"episodes":[{"number":1,"title":"...","summary":"..."}],"entities":[{"name":"...","kind":"human|animal|location|prop","description":"...","landmarkLeft":"...","landmarkRight":"...","episodes":[1]}]} followed by your markdown audit:\n\n${manuscript.slice(0, 12000)}`,
+            content: `Perform Engine 1 Step 2 (Literary Adaptation Audit) and Step 3 (Serialized Episode Map) on "${project.title}". Pacing target: ${pacingInstruction} Also return a JSON block fenced in \`\`\`json ... \`\`\` with shape {"episodes":[{"number":1,"title":"...","summary":"..."}],"entities":[{"name":"...","kind":"human|animal|location|prop","description":"...","landmarkLeft":"...","landmarkRight":"...","episodes":[1]}]} followed by your markdown audit:\n\n${manuscript.slice(0, 12000)}`,
           },
         ],
         context: {
@@ -504,6 +539,8 @@ export async function POST(request: NextRequest) {
 
     const updatedMeta = {
       ...meta,
+      pacingTarget,
+      exactEpisodeCount,
       analysisElapsedSec:
         body.elapsedSec !== undefined
           ? Math.max(1, Math.round(body.elapsedSec))

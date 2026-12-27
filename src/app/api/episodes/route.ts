@@ -2,7 +2,47 @@ import crypto from "node:crypto";
 import { eq } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
-import { episodes } from "@/db/schema";
+import { audioTracks, clips, episodes, projects } from "@/db/schema";
+import { parseProjectMeta } from "@/types/studio";
+
+function renumberProjectEpisodes(projectId: string) {
+  const all = db
+    .select()
+    .from(episodes)
+    .where(eq(episodes.projectId, projectId))
+    .all()
+    .sort((a, b) => a.episodeNumber - b.episodeNumber);
+
+  all.forEach((ep, idx) => {
+    const nextNumber = idx + 1;
+    if (ep.episodeNumber !== nextNumber) {
+      db.update(episodes)
+        .set({ episodeNumber: nextNumber })
+        .where(eq(episodes.id, ep.id))
+        .run();
+    }
+  });
+
+  // Sync checklist episodeCount in project meta
+  const project = db
+    .select()
+    .from(projects)
+    .where(eq(projects.id, projectId))
+    .get();
+  if (project) {
+    const meta = parseProjectMeta(project.paletteJson);
+    if (meta.checklist) {
+      meta.checklist = {
+        ...meta.checklist,
+        episodeCount: all.length,
+      };
+      db.update(projects)
+        .set({ paletteJson: JSON.stringify(meta) })
+        .where(eq(projects.id, projectId))
+        .run();
+    }
+  }
+}
 
 export async function POST(request: NextRequest) {
   try {
@@ -44,6 +84,8 @@ export async function POST(request: NextRequest) {
       })
       .run();
 
+    renumberProjectEpisodes(body.projectId);
+
     const created = db
       .select()
       .from(episodes)
@@ -62,6 +104,7 @@ export async function PATCH(request: NextRequest) {
   try {
     const body = (await request.json()) as {
       id: string;
+      action?: "split" | "merge_next";
       title?: string;
       scriptMd?: string;
       continuityLedgerJson?: string;
@@ -72,6 +115,137 @@ export async function PATCH(request: NextRequest) {
         { error: "Missing episode id" },
         { status: 400 }
       );
+    }
+
+    const current = db
+      .select()
+      .from(episodes)
+      .where(eq(episodes.id, body.id))
+      .get();
+
+    if (!current) {
+      return NextResponse.json({ error: "Episode not found" }, { status: 404 });
+    }
+
+    if (body.action === "split") {
+      const raw = (current.scriptMd || "").trim();
+      const paragraphs = raw
+        .split(/\n{2,}/)
+        .map((p) => p.trim())
+        .filter(Boolean);
+
+      let part1 = raw;
+      let part2 = "";
+
+      if (paragraphs.length >= 2) {
+        const mid = Math.ceil(paragraphs.length / 2);
+        part1 = paragraphs.slice(0, mid).join("\n\n");
+        part2 = paragraphs.slice(mid).join("\n\n");
+      } else if (raw.length > 0) {
+        const midChar = Math.floor(raw.length / 2);
+        const splitIdx = raw.indexOf(" ", midChar);
+        const cut = splitIdx > 0 ? splitIdx : midChar;
+        part1 = raw.slice(0, cut).trim();
+        part2 = raw.slice(cut).trim();
+      }
+
+      // Bump later episodes by +1 so the new split episode slots right after current
+      const siblings = db
+        .select()
+        .from(episodes)
+        .where(eq(episodes.projectId, current.projectId))
+        .all()
+        .sort((a, b) => b.episodeNumber - a.episodeNumber);
+
+      for (const ep of siblings) {
+        if (ep.episodeNumber > current.episodeNumber) {
+          db.update(episodes)
+            .set({ episodeNumber: ep.episodeNumber + 1 })
+            .where(eq(episodes.id, ep.id))
+            .run();
+        }
+      }
+
+      db.update(episodes)
+        .set({ scriptMd: part1 })
+        .where(eq(episodes.id, current.id))
+        .run();
+
+      const newId = `ep_${crypto.randomUUID().slice(0, 8)}`;
+      const baseTitle = current.title.replace(/\s*\(Part \d+\)$/i, "");
+      db.insert(episodes)
+        .values({
+          id: newId,
+          projectId: current.projectId,
+          episodeNumber: current.episodeNumber + 1,
+          title: `${baseTitle} (Part 2)`,
+          scriptMd: part2,
+          continuityLedgerJson:
+            current.continuityLedgerJson ||
+            JSON.stringify({ timeOfDay: "Continuous", characters: [] }),
+        })
+        .run();
+
+      renumberProjectEpisodes(current.projectId);
+
+      const created = db
+        .select()
+        .from(episodes)
+        .where(eq(episodes.id, newId))
+        .get();
+      return NextResponse.json({ ok: true, episode: created });
+    }
+
+    if (body.action === "merge_next") {
+      const siblings = db
+        .select()
+        .from(episodes)
+        .where(eq(episodes.projectId, current.projectId))
+        .all()
+        .sort((a, b) => a.episodeNumber - b.episodeNumber);
+
+      const nextEp = siblings.find(
+        (ep) => ep.episodeNumber > current.episodeNumber
+      );
+
+      if (!nextEp) {
+        return NextResponse.json(
+          { error: "No following episode to merge with." },
+          { status: 400 }
+        );
+      }
+
+      const combinedScript = [current.scriptMd?.trim(), nextEp.scriptMd?.trim()]
+        .filter(Boolean)
+        .join("\n\n");
+
+      const mergedTitle = current.title.replace(/\s*\(Part \d+\)$/i, "");
+
+      db.update(clips)
+        .set({ episodeId: current.id })
+        .where(eq(clips.episodeId, nextEp.id))
+        .run();
+
+      db.update(audioTracks)
+        .set({ episodeId: current.id })
+        .where(eq(audioTracks.episodeId, nextEp.id))
+        .run();
+
+      db.update(episodes)
+        .set({ title: mergedTitle, scriptMd: combinedScript })
+        .where(eq(episodes.id, current.id))
+        .run();
+
+      db.delete(episodes).where(eq(episodes.id, nextEp.id)).run();
+
+      renumberProjectEpisodes(current.projectId);
+
+      const updated = db
+        .select()
+        .from(episodes)
+        .where(eq(episodes.id, current.id))
+        .get();
+      return NextResponse.json({ ok: true, episode: updated });
     }
 
     const updateFields: Record<string, unknown> = {};
