@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { eq } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
-import { assets, clips, episodes, jobs } from "@/db/schema";
+import { assets, clips, episodes, jobs, projects } from "@/db/schema";
 import { dispatchHiggsfieldVideo } from "@/lib/adapters/higgsfield";
 import { dispatchKieVideoFallback } from "@/lib/adapters/kie";
 import { dispatchTeinVideo } from "@/lib/adapters/tein";
@@ -13,9 +13,11 @@ import type {
 } from "@/lib/adapters/types";
 import { extractLastFrame } from "@/lib/media/ffmpeg";
 import {
+  enforceSpendGuard,
   estimateVideoCostUsd,
   SpendGuardError,
 } from "@/lib/spend-guard";
+import { type ClipDraftTake, parseProjectMeta } from "@/types/studio";
 
 export async function POST(request: NextRequest) {
   try {
@@ -49,6 +51,7 @@ export async function POST(request: NextRequest) {
       model: videoModel,
       queueTier,
       durationSec,
+      resolution: "480p",
     });
 
     db.insert(clips)
@@ -89,7 +92,13 @@ export async function PATCH(request: NextRequest) {
   try {
     const body = (await request.json()) as {
       id: string;
-      action?: "generate" | "extract_last_frame";
+      action?:
+        | "generate"
+        | "upscale_1080p"
+        | "select_take"
+        | "extract_last_frame";
+      draftCount?: number;
+      takeId?: string;
       resolution?: "480p" | "720p" | "1080p" | "4k";
       sceneCode?: string;
       routerMode?: string;
@@ -148,6 +157,7 @@ export async function PATCH(request: NextRequest) {
         model: body.videoModel ?? existing.videoModel,
         queueTier: (body.queueTier ?? existing.queueTier) as QueueTier,
         durationSec: body.durationSec ?? existing.durationSec,
+        resolution: "480p",
       });
       updateFields.estimatedCostUsd = costUsd;
     }
@@ -161,6 +171,54 @@ export async function PATCH(request: NextRequest) {
       .from(episodes)
       .where(eq(episodes.id, existing.episodeId))
       .get()!;
+
+    const project = db
+      .select()
+      .from(projects)
+      .where(eq(projects.id, ep.projectId))
+      .get()!;
+
+    const meta = parseProjectMeta(project.paletteJson);
+    const clipMeta = meta.clipMeta?.[existing.id] ?? {
+      draftCount: 2,
+      takes: [],
+      winningTakeId: null,
+    };
+
+    const saveClipMeta = (nextClipMeta: typeof clipMeta) => {
+      meta.clipMeta = {
+        ...(meta.clipMeta ?? {}),
+        [existing.id]: nextClipMeta,
+      };
+      db.update(projects)
+        .set({ paletteJson: JSON.stringify(meta) })
+        .where(eq(projects.id, project.id))
+        .run();
+    };
+
+    if (body.action === "select_take" && body.takeId) {
+      const chosen = (clipMeta.takes ?? []).find((t) => t.id === body.takeId);
+      if (chosen) {
+        saveClipMeta({
+          ...clipMeta,
+          winningTakeId: chosen.id,
+        });
+        db.update(clips)
+          .set({
+            localVideoPath: chosen.path,
+            lastFramePath: chosen.lastFramePath ?? existing.lastFramePath,
+            status: "passed",
+          })
+          .where(eq(clips.id, existing.id))
+          .run();
+      }
+      const updated = db
+        .select()
+        .from(clips)
+        .where(eq(clips.id, existing.id))
+        .get();
+      return NextResponse.json({ ok: true, clip: updated });
+    }
 
     if (body.action === "extract_last_frame") {
       const current = db
@@ -192,7 +250,7 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ ok: true, clip: updated, lastFramePath });
     }
 
-    if (body.action === "generate") {
+    if (body.action === "generate" || body.action === "upscale_1080p") {
       const current = db
         .select()
         .from(clips)
@@ -203,11 +261,27 @@ export async function PATCH(request: NextRequest) {
         return NextResponse.json(
           {
             error:
-              "Google Flow (Manual) clips use copy-paste prompt workflow. Switch provider/model to Tein or Kie.ai for automated API generation.",
+              "Google Flow (Manual) clips use copy-paste prompt workflow. Switch model to Tein or Kie.ai for automated API generation.",
           },
           { status: 400 }
         );
       }
+
+      const isUpscale = body.action === "upscale_1080p";
+      const targetResolution: "480p" | "1080p" = isUpscale
+        ? "1080p"
+        : (body.resolution as "480p" | "1080p") || "480p";
+      const takeCount = isUpscale
+        ? 1
+        : Math.min(4, Math.max(1, body.draftCount ?? 1));
+
+      const perTakeEstimate = estimateVideoCostUsd({
+        model: current.videoModel,
+        queueTier: (current.queueTier as QueueTier) || "vip",
+        durationSec: current.durationSec,
+        resolution: targetResolution,
+      });
+      enforceSpendGuard(perTakeEstimate.costUsd * takeCount);
 
       let refImages: string[] = [];
       try {
@@ -235,66 +309,106 @@ export async function PATCH(request: NextRequest) {
             ? "I2V"
             : "R2V";
 
-      const videoReq: VideoGenerationRequest = {
-        provider:
-          current.provider === "kie"
-            ? "kie"
-            : current.provider === "higgsfield"
-              ? "higgsfield"
-              : "tein",
-        model: (current.videoModel as VideoGenerationRequest["model"]) || "seedance_2_5",
-        queueTier: (current.queueTier as QueueTier) || "vip",
-        routerMode: routerModeNormalized,
-        prompt: current.compiledPrompt,
-        aspectRatio: (current.aspectRatio as AspectRatio) || "9:16",
-        durationSec: current.durationSec,
-        resolution: body.resolution || "720p",
-        referenceImages: refImages,
-        startFrame: current.startFramePath || undefined,
-      };
+      const newTakes: ClipDraftTake[] = [];
+      let totalActualCost = 0;
 
-      const dispatch =
-        videoReq.provider === "kie"
-          ? await dispatchKieVideoFallback(videoReq, {
-              projectId: ep.projectId,
-              clipId: current.id,
-            })
-          : videoReq.provider === "higgsfield"
-            ? await dispatchHiggsfieldVideo(videoReq, {
+      for (let i = 0; i < takeCount; i++) {
+        const takeSuffix = isUpscale
+          ? `${current.id}_1080p`
+          : `${current.id}_480p_t${i + 1}_${Date.now().toString().slice(-3)}`;
+
+        const videoReq: VideoGenerationRequest = {
+          provider:
+            current.provider === "kie"
+              ? "kie"
+              : current.provider === "higgsfield"
+                ? "higgsfield"
+                : "tein",
+          model:
+            (current.videoModel as VideoGenerationRequest["model"]) ||
+            "seedance_2_5",
+          queueTier: (current.queueTier as QueueTier) || "vip",
+          routerMode: routerModeNormalized,
+          prompt: current.compiledPrompt,
+          aspectRatio: (current.aspectRatio as AspectRatio) || "9:16",
+          durationSec: current.durationSec,
+          resolution: targetResolution,
+          referenceImages: refImages,
+          startFrame: current.startFramePath || undefined,
+        };
+
+        const dispatch =
+          videoReq.provider === "kie"
+            ? await dispatchKieVideoFallback(videoReq, {
                 projectId: ep.projectId,
-                clipId: current.id,
+                clipId: takeSuffix,
               })
-            : await dispatchTeinVideo(videoReq, {
-                projectId: ep.projectId,
-                clipId: current.id,
-              });
+            : videoReq.provider === "higgsfield"
+              ? await dispatchHiggsfieldVideo(videoReq, {
+                  projectId: ep.projectId,
+                  clipId: takeSuffix,
+                })
+              : await dispatchTeinVideo(videoReq, {
+                  projectId: ep.projectId,
+                  clipId: takeSuffix,
+                });
 
-      db.insert(jobs)
-        .values({
-          id: `job_${crypto.randomUUID().slice(0, 8)}`,
-          provider: dispatch.provider,
-          providerJobId: dispatch.providerJobId,
-          queueTier: current.queueTier,
-          targetType: "clip",
-          targetId: current.id,
-          status: dispatch.status,
-          errorMessage: null,
-          createdAt: Date.now(),
-        })
-        .run();
+        totalActualCost += dispatch.costUsd;
+
+        db.insert(jobs)
+          .values({
+            id: `job_${crypto.randomUUID().slice(0, 8)}`,
+            provider: dispatch.provider,
+            providerJobId: dispatch.providerJobId,
+            queueTier: current.queueTier,
+            targetType: "clip",
+            targetId: current.id,
+            status: dispatch.status,
+            errorMessage: null,
+            createdAt: Date.now(),
+          })
+          .run();
+
+        if (dispatch.localFilePath) {
+          newTakes.push({
+            id: `take_${crypto.randomUUID().slice(0, 6)}`,
+            path: dispatch.localFilePath,
+            lastFramePath: dispatch.lastFramePath ?? null,
+            resolution: targetResolution,
+            createdAt: Date.now(),
+          });
+        }
+      }
+
+      const primaryTake = newTakes[0];
+      const mergedTakes = isUpscale
+        ? [...newTakes, ...(clipMeta.takes ?? [])]
+        : [...newTakes];
+
+      saveClipMeta({
+        draftCount: isUpscale ? clipMeta.draftCount ?? 2 : takeCount,
+        takes: mergedTakes,
+        winningTakeId: primaryTake?.id ?? clipMeta.winningTakeId ?? null,
+      });
 
       db.update(clips)
         .set({
-          status: dispatch.status === "completed" ? "qc_review" : "generating",
-          localVideoPath: dispatch.localFilePath ?? current.localVideoPath,
-          lastFramePath: dispatch.lastFramePath ?? current.lastFramePath,
-          actualCostUsd: dispatch.costUsd,
+          status: isUpscale
+            ? "upscaled"
+            : takeCount > 1
+              ? "qc_review"
+              : "passed",
+          localVideoPath: primaryTake?.path ?? current.localVideoPath,
+          lastFramePath: primaryTake?.lastFramePath ?? current.lastFramePath,
+          actualCostUsd: Number(
+            ((current.actualCostUsd || 0) + totalActualCost).toFixed(4)
+          ),
         })
         .where(eq(clips.id, current.id))
         .run();
 
-      // Auto-link extracted end-frame to immediate next CONT clip in this episode if needed
-      if (dispatch.lastFramePath) {
+      // Auto-link extracted end-frame to immediate next CONT clip
+      if (primaryTake?.lastFramePath) {
         const siblingClips = db
           .select()
           .from(clips)
@@ -304,7 +418,7 @@ export async function PATCH(request: NextRequest) {
         const nextClip = idx >= 0 ? siblingClips[idx + 1] : undefined;
         if (nextClip && nextClip.routerMode === "CONT") {
           db.update(clips)
-            .set({ startFramePath: dispatch.lastFramePath })
+            .set({ startFramePath: primaryTake.lastFramePath })
             .where(eq(clips.id, nextClip.id))
             .run();
         }
@@ -319,7 +433,7 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({
         ok: true,
         clip: updated,
-        dispatch,
+        takes: mergedTakes,
       });
     }
 

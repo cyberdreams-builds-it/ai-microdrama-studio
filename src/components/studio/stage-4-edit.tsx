@@ -5,6 +5,7 @@ import {
   AudioLines,
   Download,
   Film,
+  FolderArchive,
   Loader2,
   Music,
   Plus,
@@ -182,6 +183,21 @@ export function Stage4Edit({
           </div>
 
           <Button
+            variant="outline"
+            size="sm"
+            asChild
+            className="border-[rgba(148,179,224,0.22)] bg-[#0b1120] text-[#e2e8f0] hover:border-[rgba(147,197,253,0.45)]"
+          >
+            <a
+              href={`/api/export-package?episodeId=${encodeURIComponent(episode.id)}`}
+              download
+            >
+              <FolderArchive className="h-3.5 w-3.5 text-blue-300" />
+              Export Editing Package
+            </a>
+          </Button>
+
+          <Button
             size="sm"
             onClick={handleExport}
             disabled={exporting}
@@ -192,7 +208,7 @@ export function Stage4Edit({
             ) : (
               <Download className="h-3.5 w-3.5" />
             )}
-            Export Rough Cut
+            Export 1080p Episode
           </Button>
         </div>
       </div>

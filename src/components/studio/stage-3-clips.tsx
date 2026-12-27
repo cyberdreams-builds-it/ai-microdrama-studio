@@ -5,11 +5,13 @@ import { motion } from "framer-motion";
 import {
   ArrowLeftRight,
   ArrowRight,
+  ArrowUpRight,
   Camera,
   Check,
   ChevronDown,
   Copy,
   Film,
+  Layers,
   Link2,
   Loader2,
   Paperclip,
@@ -17,6 +19,7 @@ import {
   Plus,
   Sparkles,
   Trash2,
+  Wand2,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -41,15 +44,33 @@ import {
 } from "@/lib/adapters/types";
 import { estimateVideoCostUsd } from "@/lib/pricing";
 import { cn, formatUsd } from "@/lib/utils";
-import type { StudioStage } from "@/types/studio";
+import {
+  type ClipV2Meta,
+  parseProjectMeta,
+  type StudioStage,
+} from "@/types/studio";
+
+export interface ClipPatchPayload extends Partial<ClipRow> {
+  action?:
+    | "generate"
+    | "upscale_1080p"
+    | "select_take"
+    | "extract_last_frame";
+  draftCount?: number;
+  takeId?: string;
+  resolution?: "480p" | "720p" | "1080p" | "4k";
+}
 
 interface Stage3ClipsProps {
   project: ProjectRow;
   episode: EpisodeRow | null;
+  episodes: EpisodeRow[];
   assets: AssetRow[];
   clips: ClipRow[];
   defaultQueueTier: QueueTier;
+  onSelectEpisode: (episodeId: string) => void;
   onCreateEpisode: () => Promise<void>;
+  onPlanEpisode: (episodeId: string) => Promise<void>;
   onUpdateEpisodeScript: (episodeId: string, scriptMd: string) => Promise<void>;
   onCreateClip: (payload: {
     episodeId: string;
@@ -62,9 +83,7 @@ interface Stage3ClipsProps {
   }) => Promise<void>;
   onUpdateClip: (
     id: string,
-    patch: Partial<ClipRow> & {
-      action?: "generate" | "extract_last_frame";
-    },
+    patch: ClipPatchPayload,
     confirmMeta?: {
       title: string;
       estimatedCostUsd: number;
@@ -90,7 +109,7 @@ const STATUS_PIPELINE = [
   { id: "draft", label: "Draft" },
   { id: "qc_review", label: "QC" },
   { id: "passed", label: "Pass" },
-  { id: "upscaled", label: "Upscale" },
+  { id: "upscaled", label: "1080p" },
 ] as const;
 
 const clipListStagger = {
@@ -114,10 +133,13 @@ const clipItemVariants = {
 export function Stage3Clips({
   project,
   episode,
+  episodes,
   assets,
   clips,
   defaultQueueTier,
+  onSelectEpisode,
   onCreateEpisode,
+  onPlanEpisode,
   onUpdateEpisodeScript,
   onCreateClip,
   onUpdateClip,
@@ -126,10 +148,16 @@ export function Stage3Clips({
 }: Stage3ClipsProps) {
   const [showScript, setShowScript] = React.useState(false);
   const [scriptDraft, setScriptDraft] = React.useState(episode?.scriptMd || "");
+  const [planning, setPlanning] = React.useState(false);
 
   React.useEffect(() => {
     setScriptDraft(episode?.scriptMd || "");
   }, [episode?.id, episode?.scriptMd]);
+
+  const projectMeta = React.useMemo(
+    () => parseProjectMeta(project.paletteJson),
+    [project.paletteJson]
+  );
 
   if (!episode) {
     return (
@@ -164,6 +192,15 @@ export function Stage3Clips({
   const epClips = clips.filter((c) => c.episodeId === episode.id);
   const totalSec = epClips.reduce((acc, c) => acc + c.durationSec, 0);
 
+  const handlePlanEpisode = async () => {
+    setPlanning(true);
+    try {
+      await onPlanEpisode(episode.id);
+    } finally {
+      setPlanning(false);
+    }
+  };
+
   const handleAddClip = async (routerMode: "R2V" | "CONT" | "I2V") => {
     await onCreateClip({
       episodeId: episode.id,
@@ -180,24 +217,43 @@ export function Stage3Clips({
     <div className="mx-auto w-full max-w-4xl px-6 py-8 space-y-6">
       {/* Episode Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-lg font-semibold tracking-tight text-[#f1f5f9]">
-              Ep {episode.episodeNumber} · {episode.title}
-            </h1>
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2.5">
+            {episodes.length > 1 ? (
+              <Select value={episode.id} onValueChange={onSelectEpisode}>
+                <SelectTrigger className="h-8 w-[240px] text-xs font-semibold text-[#f1f5f9]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectLabel>Episodes</SelectLabel>
+                    {episodes.map((ep) => (
+                      <SelectItem key={ep.id} value={ep.id}>
+                        Ep {ep.episodeNumber} · {ep.title}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            ) : (
+              <h1 className="text-lg font-semibold tracking-tight text-[#f1f5f9]">
+                Ep {episode.episodeNumber} · {episode.title}
+              </h1>
+            )}
             <Badge variant="outline" className="font-mono tabular-nums">
               {epClips.length} clips · {totalSec}s
             </Badge>
           </div>
-          <p className="mt-0.5 text-xs text-[#94a3b8]">
-            Route shots across <code className="font-mono">R2V</code>,{" "}
-            <code className="font-mono">CONT</code>, and{" "}
-            <code className="font-mono">I2V</code> with world-side landmark
-            locks.
+          <p className="text-xs text-[#94a3b8]">
+            Draft-First Gate: render 1–4 cheap <code className="font-mono">480p</code>{" "}
+            takes across <code className="font-mono">R2V</code> /{" "}
+            <code className="font-mono">CONT</code> /{" "}
+            <code className="font-mono">I2V</code>, pick the winning take, then{" "}
+            <span className="text-[#e2e8f0]">Finish in 1080p</span>.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="outline"
             size="sm"
@@ -211,6 +267,22 @@ export function Stage3Clips({
             />
             Script
           </Button>
+
+          <motion.button
+            type="button"
+            whileHover={{ y: -1 }}
+            whileTap={{ scale: 0.97 }}
+            disabled={planning}
+            onClick={() => void handlePlanEpisode()}
+            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-[rgba(147,197,253,0.4)] bg-blue-500/15 px-3 text-[11px] font-semibold text-blue-100 transition-colors hover:border-[rgba(147,197,253,0.65)] hover:bg-blue-500/25 disabled:opacity-50"
+          >
+            {planning ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Wand2 className="h-3.5 w-3.5 text-blue-300" />
+            )}
+            <span>Plan episode</span>
+          </motion.button>
 
           <Button
             variant="outline"
@@ -264,22 +336,43 @@ export function Stage3Clips({
         <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[rgba(148,179,224,0.2)] bg-[#0b1120]/60 px-6 py-16 text-center">
           <Film className="h-8 w-8 text-[#94a3b8]/60" />
           <p className="mt-3 text-sm font-medium text-[#e2e8f0]">
-            No clips in Episode {episode.episodeNumber} yet
+            No clips planned for Episode {episode.episodeNumber} yet
           </p>
           <p className="mt-1 max-w-md text-xs text-[#94a3b8]">
-            Add your opening R2V establishing clip, then chain CONT or I2V
-            shots.
+            Click <strong className="text-[#f1f5f9]">Plan episode</strong> to
+            automatically break Episode {episode.episodeNumber} into{" "}
+            <code className="font-mono">R2V</code> /{" "}
+            <code className="font-mono">CONT</code> /{" "}
+            <code className="font-mono">I2V</code> shot cards with locked
+            character &amp; location references, or add a manual clip.
           </p>
-          <motion.button
-            type="button"
-            whileHover={{ y: -1 }}
-            whileTap={{ scale: 0.97 }}
-            className="mt-5 inline-flex h-8 items-center gap-1.5 rounded-md bg-[#e2e8f0] px-4 text-xs font-semibold text-[#050811] hover:bg-white"
-            onClick={() => void handleAddClip("R2V")}
-          >
-            <Plus className="h-3.5 w-3.5" />
-            <span>Add Clip 1 (R2V)</span>
-          </motion.button>
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+            <motion.button
+              type="button"
+              whileHover={{ y: -1 }}
+              whileTap={{ scale: 0.97 }}
+              disabled={planning}
+              onClick={() => void handlePlanEpisode()}
+              className="inline-flex h-9 items-center gap-2 rounded-full bg-[#e2e8f0] px-5 text-xs font-semibold text-[#050811] shadow-[0_0_24px_rgba(59,130,246,0.2)] hover:bg-white disabled:opacity-50"
+            >
+              {planning ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Wand2 className="h-3.5 w-3.5" />
+              )}
+              <span>Plan episode</span>
+            </motion.button>
+
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-9 rounded-full px-4 text-xs"
+              onClick={() => void handleAddClip("R2V")}
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Add Manual Clip (R2V)
+            </Button>
+          </div>
         </div>
       ) : (
         <motion.div
@@ -293,6 +386,7 @@ export function Stage3Clips({
             <ClipCard
               key={clip.id}
               clip={clip}
+              clipMeta={projectMeta.clipMeta?.[clip.id]}
               assets={assets}
               onUpdate={onUpdateClip}
               onDelete={onDeleteClip}
@@ -306,11 +400,13 @@ export function Stage3Clips({
 
 function ClipCard({
   clip,
+  clipMeta,
   assets,
   onUpdate,
   onDelete,
 }: {
   clip: ClipRow;
+  clipMeta?: ClipV2Meta;
   assets: AssetRow[];
   onUpdate: Stage3ClipsProps["onUpdateClip"];
   onDelete: (id: string) => Promise<void>;
@@ -324,8 +420,13 @@ function ClipCard({
   const [startFramePath, setStartFramePath] = React.useState(
     clip.startFramePath || ""
   );
+  const [draftCount, setDraftCount] = React.useState<number>(
+    clipMeta?.draftCount ?? 2
+  );
   const [promptExpanded, setPromptExpanded] = React.useState(false);
-  const [busy, setBusy] = React.useState(false);
+  const [busyAction, setBusyAction] = React.useState<
+    "draft" | "upscale" | "select" | null
+  >(null);
   const [copied, setCopied] = React.useState(false);
 
   React.useEffect(() => {
@@ -333,6 +434,12 @@ function ClipCard({
     setCompiledPrompt(clip.compiledPrompt);
     setStartFramePath(clip.startFramePath || "");
   }, [clip]);
+
+  React.useEffect(() => {
+    if (clipMeta?.draftCount) {
+      setDraftCount(clipMeta.draftCount);
+    }
+  }, [clipMeta?.draftCount]);
 
   const attachedIds = React.useMemo<string[]>(() => {
     try {
@@ -365,22 +472,42 @@ function ClipCard({
     Boolean(startFramePath)
   );
 
-  const { costUsd } = estimateVideoCostUsd({
-    model: clip.videoModel,
+  const effectiveModel =
+    clip.videoModel === "flow_manual" ? "seedance_2_5" : clip.videoModel;
+
+  const draftPerTakeEstimate = estimateVideoCostUsd({
+    model: effectiveModel,
     queueTier: (clip.queueTier as QueueTier) || "vip",
     durationSec: clip.durationSec,
+    resolution: "480p",
+  });
+  const totalDraftCostUsd = Number(
+    (draftPerTakeEstimate.costUsd * draftCount).toFixed(4)
+  );
+
+  const upscaleEstimate = estimateVideoCostUsd({
+    model: effectiveModel,
+    queueTier: (clip.queueTier as QueueTier) || "vip",
+    durationSec: clip.durationSec,
+    resolution: "1080p",
   });
 
-  const handleGenerate = async () => {
-    setBusy(true);
-    try {
-      const aspectNote =
-        aspectPlan.strategy === "safe_zone_fallback_crop"
-          ? `Tier ${aspectPlan.tier} Matrix: Renders ${aspectPlan.providerRatio} + FFmpeg safe-zone center-crops to ${aspectPlan.requestedRatio}`
-          : aspectPlan.strategy === "exact_i2v_start_frame"
-            ? `Tier ${aspectPlan.tier} Matrix: Exact ${aspectPlan.requestedRatio} start-frame inheritance`
-            : `Tier 1 Native ${aspectPlan.providerRatio}`;
+  const takes = clipMeta?.takes ?? [];
+  const draftTakes = takes.filter((t) => t.resolution === "480p");
+  const masterTake = takes.find((t) => t.resolution === "1080p");
+  const winningTakeId = clipMeta?.winningTakeId ?? takes[0]?.id ?? null;
+  const hasAnyDraftOrVideo = takes.length > 0 || Boolean(clip.localVideoPath);
 
+  const buildAspectNote = () =>
+    aspectPlan.strategy === "safe_zone_fallback_crop"
+      ? `Tier ${aspectPlan.tier} Matrix: Renders ${aspectPlan.providerRatio} + FFmpeg safe-zone center-crops to ${aspectPlan.requestedRatio}`
+      : aspectPlan.strategy === "exact_i2v_start_frame"
+        ? `Tier ${aspectPlan.tier} Matrix: Exact ${aspectPlan.requestedRatio} start-frame inheritance`
+        : `Tier 1 Native ${aspectPlan.providerRatio}`;
+
+  const handleGenerateDrafts = async () => {
+    setBusyAction("draft");
+    try {
       await onUpdate(
         clip.id,
         {
@@ -388,16 +515,54 @@ function ClipCard({
           compiledPrompt,
           startFramePath: startFramePath || null,
           action: "generate",
+          draftCount,
+          resolution: "480p",
         },
         {
-          title: `Generate Clip ${clip.sceneCode} [${clip.routerMode}]`,
-          estimatedCostUsd: costUsd,
-          providerLabel: `${clip.provider.toUpperCase()} · ${clip.videoModel} (${clip.queueTier.toUpperCase()}) · ${clip.durationSec}s`,
-          aspectNote,
+          title: `Generate ${draftCount}× 480p Draft${draftCount > 1 ? "s" : ""} · Clip ${clip.sceneCode} [${clip.routerMode}]`,
+          estimatedCostUsd: totalDraftCostUsd,
+          providerLabel: `${clip.provider.toUpperCase()} · ${clip.videoModel} (${clip.queueTier.toUpperCase()}) · ${draftCount}× ${clip.durationSec}s @ 480p`,
+          aspectNote: buildAspectNote(),
         }
       );
     } finally {
-      setBusy(false);
+      setBusyAction(null);
+    }
+  };
+
+  const handleSelectWinningTake = async (takeId: string) => {
+    setBusyAction("select");
+    try {
+      await onUpdate(clip.id, {
+        action: "select_take",
+        takeId,
+      });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleFinish1080p = async () => {
+    setBusyAction("upscale");
+    try {
+      await onUpdate(
+        clip.id,
+        {
+          worldSideLock,
+          compiledPrompt,
+          startFramePath: startFramePath || null,
+          action: "upscale_1080p",
+          resolution: "1080p",
+        },
+        {
+          title: `Finish in 1080p · Clip ${clip.sceneCode} [${clip.routerMode}]`,
+          estimatedCostUsd: upscaleEstimate.costUsd,
+          providerLabel: `${clip.provider.toUpperCase()} · ${clip.videoModel} (${clip.queueTier.toUpperCase()}) · ${clip.durationSec}s @ 1080p Master`,
+          aspectNote: buildAspectNote(),
+        }
+      );
+    } finally {
+      setBusyAction(null);
     }
   };
 
@@ -516,7 +681,7 @@ function ClipCard({
           </div>
         </div>
 
-        {/* QC Pipeline: Draft -> QC -> Pass -> Upscale */}
+        {/* QC Pipeline: Draft -> QC -> Pass -> 1080p */}
         <div className="flex items-center gap-1.5">
           <div className="flex items-center rounded-lg border border-[rgba(148,179,224,0.14)] bg-[#050811]/80 p-0.5">
             {STATUS_PIPELINE.map((st) => {
@@ -626,60 +791,156 @@ function ClipCard({
         )}
       </div>
 
-      {/* Prompt Preview + Optional Local Video Monitor */}
-      <div className="space-y-3">
-        <div className="rounded-xl border border-[rgba(148,179,224,0.12)] bg-[#050811]/75 p-3.5">
-          <div className="mb-2 flex items-center justify-between">
-            <button
-              type="button"
-              onClick={() => setPromptExpanded((v) => !v)}
-              className="flex items-center gap-1.5 text-xs font-medium text-[#cbd5e1] hover:text-[#f1f5f9]"
-            >
-              <ChevronDown
-                className={cn(
-                  "h-3.5 w-3.5 transition-transform",
-                  promptExpanded && "rotate-180"
-                )}
-              />
-              <span>Prompt Preview</span>
-            </button>
-            <span className="font-mono text-[11px] text-[#94a3b8] tabular-nums">
-              Est. {formatUsd(costUsd)}
+      {/* Prompt Preview */}
+      <div className="rounded-xl border border-[rgba(148,179,224,0.12)] bg-[#050811]/75 p-3.5">
+        <div className="mb-2 flex items-center justify-between">
+          <button
+            type="button"
+            onClick={() => setPromptExpanded((v) => !v)}
+            className="flex items-center gap-1.5 text-xs font-medium text-[#cbd5e1] hover:text-[#f1f5f9]"
+          >
+            <ChevronDown
+              className={cn(
+                "h-3.5 w-3.5 transition-transform",
+                promptExpanded && "rotate-180"
+              )}
+            />
+            <span>Prompt Preview</span>
+          </button>
+          <span className="font-mono text-[11px] text-[#94a3b8] tabular-nums">
+            480p take {formatUsd(draftPerTakeEstimate.costUsd)} · 1080p{" "}
+            {formatUsd(upscaleEstimate.costUsd)}
+          </span>
+        </div>
+
+        {promptExpanded ? (
+          <Textarea
+            value={compiledPrompt}
+            onChange={(e) => setCompiledPrompt(e.target.value)}
+            onBlur={() => void onUpdate(clip.id, { compiledPrompt })}
+            rows={6}
+            className="font-mono text-xs leading-relaxed"
+          />
+        ) : (
+          <p
+            onClick={() => setPromptExpanded(true)}
+            className="line-clamp-2 cursor-pointer font-mono text-xs leading-relaxed text-[#94a3b8] hover:text-[#cbd5e1]"
+          >
+            {compiledPrompt}
+          </p>
+        )}
+      </div>
+
+      {/* Draft-First Gate: 1–4 takes at 480p -> Pick Winning Take -> Finish in 1080p */}
+      <div className="rounded-xl border border-[rgba(148,179,224,0.14)] bg-[#050811]/65 p-3.5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2">
+            <Layers className="h-3.5 w-3.5 text-blue-400" />
+            <span className="text-xs font-semibold text-[#f1f5f9]">
+              Draft-First Gate
+            </span>
+            <span className="text-[11px] text-[#94a3b8]">
+              480p preview takes → winning take → 1080p master
             </span>
           </div>
 
-          {promptExpanded ? (
-            <Textarea
-              value={compiledPrompt}
-              onChange={(e) => setCompiledPrompt(e.target.value)}
-              onBlur={() => void onUpdate(clip.id, { compiledPrompt })}
-              rows={6}
-              className="font-mono text-xs leading-relaxed"
-            />
-          ) : (
-            <p
-              onClick={() => setPromptExpanded(true)}
-              className="line-clamp-2 cursor-pointer font-mono text-xs leading-relaxed text-[#94a3b8] hover:text-[#cbd5e1]"
-            >
-              {compiledPrompt}
-            </p>
-          )}
+          <div className="flex items-center gap-1.5">
+            <span className="text-[11px] text-[#94a3b8]">480p takes:</span>
+            <div className="inline-flex rounded-lg border border-[rgba(148,179,224,0.16)] bg-[#0b1120] p-0.5">
+              {[1, 2, 3, 4].map((count) => (
+                <button
+                  key={count}
+                  type="button"
+                  onClick={() => setDraftCount(count)}
+                  className={cn(
+                    "h-6 w-6 rounded-md font-mono text-[11px] font-medium transition-colors",
+                    draftCount === count
+                      ? "bg-blue-500/25 text-blue-100 border border-[rgba(147,197,253,0.45)]"
+                      : "text-[#94a3b8] hover:text-[#f1f5f9]"
+                  )}
+                >
+                  {count}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
 
+        {/* Rendered 480p Draft Takes Picker */}
+        {draftTakes.length > 0 && (
+          <div className="space-y-2">
+            <div className="text-[11px] font-medium text-[#cbd5e1]">
+              Pick winning 480p take ({draftTakes.length} generated):
+            </div>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+              {draftTakes.map((take, idx) => {
+                const isWinner = take.id === winningTakeId;
+                return (
+                  <div
+                    key={take.id}
+                    onClick={() => void handleSelectWinningTake(take.id)}
+                    className={cn(
+                      "group cursor-pointer overflow-hidden rounded-xl border bg-black/60 p-2 transition-colors",
+                      isWinner
+                        ? "border-[rgba(147,197,253,0.75)] ring-1 ring-blue-400/50"
+                        : "border-[rgba(148,179,224,0.16)] hover:border-[rgba(148,179,224,0.4)]"
+                    )}
+                  >
+                    <video
+                      key={take.path}
+                      src={`/api/media?path=${encodeURIComponent(take.path)}`}
+                      controls
+                      onClick={(e) => e.stopPropagation()}
+                      className="h-28 w-full rounded-lg bg-black object-contain"
+                    />
+                    <div className="mt-2 flex items-center justify-between text-[11px]">
+                      <span className="font-mono text-[#e2e8f0]">
+                        Take {idx + 1} · 480p
+                      </span>
+                      {isWinner ? (
+                        <span className="inline-flex items-center gap-1 font-medium text-[#34d399]">
+                          <Check className="h-3 w-3" />
+                          Selected
+                        </span>
+                      ) : (
+                        <span className="text-[#94a3b8] group-hover:text-blue-200">
+                          Use take
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Active / 1080p Master Monitor */}
         {clip.localVideoPath && (
-          <div className="flex flex-wrap items-center gap-4 rounded-xl border border-[rgba(148,179,224,0.14)] bg-[#050811]/75 p-3">
+          <div className="flex flex-wrap items-center gap-4 rounded-xl border border-[rgba(148,179,224,0.14)] bg-[#0b1120]/90 p-3">
             <video
               key={clip.localVideoPath}
               src={`/api/media?path=${encodeURIComponent(clip.localVideoPath)}`}
               controls
-              className="h-32 w-52 rounded-lg bg-black object-contain"
+              className="h-28 w-48 rounded-lg bg-black object-contain"
             />
             <div className="flex min-w-[180px] flex-1 flex-col gap-2">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <Play className="h-3.5 w-3.5 text-[#34d399]" />
                 <span className="text-xs font-medium text-[#e2e8f0]">
-                  Saved in Local Media Vault
+                  {clip.status === "upscaled" || masterTake
+                    ? "1080p Master Ready in Local Media Vault"
+                    : "Active 480p Draft in Local Media Vault"}
                 </span>
+                <Badge
+                  variant={
+                    clip.status === "upscaled" || masterTake ? "emerald" : "sky"
+                  }
+                >
+                  {clip.status === "upscaled" || masterTake
+                    ? "1080p Master"
+                    : "480p Draft"}
+                </Badge>
               </div>
               {clip.lastFramePath && (
                 <div className="flex items-center gap-2">
@@ -712,8 +973,8 @@ function ClipCard({
         )}
       </div>
 
-      {/* Footer Actions: Copy + Generate */}
-      <div className="flex items-center justify-between pt-1">
+      {/* Footer Actions: Copy + Generate 480p Drafts + Finish in 1080p */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
         <Button
           variant="outline"
           size="sm"
@@ -731,26 +992,62 @@ function ClipCard({
           ) : (
             <>
               <Copy className="h-3.5 w-3.5" />
-              Copy
+              Copy Prompt
             </>
           )}
         </Button>
 
-        <motion.button
-          type="button"
-          whileHover={{ y: -1 }}
-          whileTap={{ scale: 0.97 }}
-          onClick={handleGenerate}
-          disabled={busy}
-          className="inline-flex h-7 items-center gap-1.5 rounded-md bg-[#e2e8f0] px-3 text-[11px] font-semibold text-[#050811] transition-colors hover:bg-white disabled:opacity-50"
-        >
-          {busy ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          ) : (
-            <Sparkles className="h-3.5 w-3.5" />
-          )}
-          <span>Generate ({formatUsd(costUsd)})</span>
-        </motion.button>
+        <div className="flex flex-wrap items-center gap-2">
+          <motion.button
+            type="button"
+            whileHover={{ y: -1 }}
+            whileTap={{ scale: 0.97 }}
+            onClick={() => void handleGenerateDrafts()}
+            disabled={busyAction !== null}
+            className={cn(
+              "inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-[11px] font-semibold transition-colors disabled:opacity-50",
+              hasAnyDraftOrVideo
+                ? "border border-[rgba(148,179,224,0.22)] bg-[#050811] text-[#e2e8f0] hover:border-[rgba(147,197,253,0.45)]"
+                : "bg-[#e2e8f0] text-[#050811] hover:bg-white"
+            )}
+          >
+            {busyAction === "draft" ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="h-3.5 w-3.5" />
+            )}
+            <span>
+              Generate {draftCount}× 480p Draft{draftCount > 1 ? "s" : ""} (
+              {formatUsd(totalDraftCostUsd)})
+            </span>
+          </motion.button>
+
+          <motion.button
+            type="button"
+            whileHover={hasAnyDraftOrVideo ? { y: -1 } : undefined}
+            whileTap={hasAnyDraftOrVideo ? { scale: 0.97 } : undefined}
+            onClick={() => void handleFinish1080p()}
+            disabled={!hasAnyDraftOrVideo || busyAction !== null}
+            title={
+              hasAnyDraftOrVideo
+                ? "Upscale winning take to 1080p master"
+                : "Generate a 480p draft take first"
+            }
+            className={cn(
+              "inline-flex h-8 items-center gap-1.5 rounded-md px-3.5 text-[11px] font-semibold transition-colors disabled:pointer-events-none disabled:opacity-40",
+              hasAnyDraftOrVideo
+                ? "bg-[#e2e8f0] text-[#050811] shadow-[0_0_18px_rgba(52,211,153,0.18)] hover:bg-white"
+                : "border border-[rgba(148,179,224,0.14)] bg-[#050811]/60 text-[#94a3b8]"
+            )}
+          >
+            {busyAction === "upscale" ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <ArrowUpRight className="h-3.5 w-3.5" />
+            )}
+            <span>Finish in 1080p ({formatUsd(upscaleEstimate.costUsd)})</span>
+          </motion.button>
+        </div>
       </div>
     </motion.div>
   );

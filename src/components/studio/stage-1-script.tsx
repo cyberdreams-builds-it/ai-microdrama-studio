@@ -6,35 +6,47 @@ import {
   ArrowRight,
   Check,
   FileUp,
-  Loader2,
+  Pause,
+  Play,
   Sparkles,
 } from "lucide-react";
 import type { ProjectRow } from "@/db/schema";
 import { cn } from "@/lib/utils";
-import type { StudioStage } from "@/types/studio";
+import { formatTimerMmSs } from "@/types/studio";
+
+export interface LiveAnalysisTelemetry {
+  running: boolean;
+  paused: boolean;
+  percent: number;
+  phaseText: string;
+  elapsedSec: number;
+}
 
 interface Stage1ScriptProps {
   project: ProjectRow;
+  telemetry: LiveAnalysisTelemetry;
   onSaveProject: (patch: {
     sourceText?: string;
     auditMd?: string;
   }) => Promise<void>;
-  onAnalyzeScript: (sourceText: string) => Promise<string | null>;
-  onAdvanceStage: (stage: StudioStage) => void;
+  onStartAnalyze: (sourceText: string) => Promise<string | null>;
+  onTogglePauseAnalyze: () => void;
+  onOpenTransitionModal: () => void;
 }
 
 export function Stage1Script({
   project,
+  telemetry,
   onSaveProject,
-  onAnalyzeScript,
-  onAdvanceStage,
+  onStartAnalyze,
+  onTogglePauseAnalyze,
+  onOpenTransitionModal,
 }: Stage1ScriptProps) {
   const [sourceText, setSourceText] = React.useState(project.sourceText || "");
   const [auditMd, setAuditMd] = React.useState(project.auditMd || "");
   const [activeTab, setActiveTab] = React.useState<"manuscript" | "audit">(
     "manuscript"
   );
-  const [analyzing, setAnalyzing] = React.useState(false);
   const [savedNotice, setSavedNotice] = React.useState(false);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
 
@@ -43,7 +55,7 @@ export function Stage1Script({
     setAuditMd(project.auditMd || "");
   }, [project.id, project.sourceText, project.auditMd]);
 
-  const hasAudit = Boolean(auditMd.trim());
+  const hasAudit = Boolean(auditMd.trim()) && !telemetry.running;
 
   const wordCount = React.useMemo(() => {
     const trimmed = sourceText.trim();
@@ -76,23 +88,73 @@ export function Stage1Script({
     }
   };
 
-  const handleAnalyze = async () => {
-    if (!sourceText.trim()) return;
-    setAnalyzing(true);
-    try {
-      const generatedAudit = await onAnalyzeScript(sourceText);
-      if (generatedAudit) {
-        setAuditMd(generatedAudit);
-        setActiveTab("audit");
-      }
-    } finally {
-      setAnalyzing(false);
+  const handleAnalyzeClick = async () => {
+    if (!sourceText.trim() || telemetry.running) return;
+    const generated = await onStartAnalyze(sourceText);
+    if (generated) {
+      setAuditMd(generated);
     }
   };
 
   return (
-    <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-6 py-10">
-      {/* Top Gliding Pill Toggle — Appears ONLY after analysis has been run */}
+    <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-6 py-8">
+      {/* Live Analysis Progress Bar & Pause Control */}
+      <AnimatePresence>
+        {telemetry.running && (
+          <motion.div
+            initial={{ opacity: 0, y: -10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -10 }}
+            className="mb-5 rounded-2xl border border-[rgba(147,197,253,0.3)] bg-[rgba(24,39,72,0.42)] p-4 backdrop-blur-xl"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="font-mono text-xs font-semibold text-blue-200 tabular-nums">
+                  {telemetry.percent}%
+                </span>
+                <span className="truncate text-xs font-medium text-[#f1f5f9]">
+                  {telemetry.paused
+                    ? `Paused · ${telemetry.phaseText}`
+                    : telemetry.phaseText}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2.5 shrink-0">
+                <span className="font-mono text-xs text-[#94a3b8] tabular-nums">
+                  {formatTimerMmSs(telemetry.elapsedSec)}
+                </span>
+                <button
+                  type="button"
+                  onClick={onTogglePauseAnalyze}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[rgba(148,179,224,0.24)] bg-[#050811]/75 px-3 py-1 text-xs font-medium text-[#e2e8f0] transition-colors hover:border-[rgba(147,197,253,0.5)]"
+                >
+                  {telemetry.paused ? (
+                    <>
+                      <Play className="h-3 w-3 text-[#34d399]" />
+                      <span>Resume analyze</span>
+                    </>
+                  ) : (
+                    <>
+                      <Pause className="h-3 w-3 text-blue-300" />
+                      <span>Pause analyze</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-[#050811]/80">
+              <motion.div
+                animate={{ width: `${telemetry.percent}%` }}
+                transition={{ duration: 0.25 }}
+                className="h-full rounded-full bg-gradient-to-r from-blue-500 via-sky-400 to-[#34d399]"
+              />
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Post-Analysis Gliding Pill Toggle (`Manuscript | Audit & Episode Map`) */}
       {hasAudit && (
         <div className="mb-6 flex justify-center">
           <div className="inline-flex items-center rounded-full border border-[rgba(148,179,224,0.18)] bg-[#0b1120] p-1">
@@ -141,14 +203,13 @@ export function Stage1Script({
             initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -8 }}
-            transition={{ duration: 0.18 }}
+            transition={{ duration: 0.16 }}
             className="flex flex-1 flex-col"
           >
-            {/* Single Spacious Manuscript Canvas */}
             <div className="flex flex-1 flex-col rounded-2xl border border-[rgba(148,179,224,0.14)] bg-[#0b1120] shadow-[0_20px_50px_rgba(2,6,23,0.45)]">
               <div className="flex items-center justify-between border-b border-[rgba(148,179,224,0.1)] px-6 py-3.5">
                 <div className="flex items-center gap-3 text-xs text-[#94a3b8]">
-                  <span>Manuscript Canvas</span>
+                  <span>Raw Manuscript</span>
                   <span className="font-mono text-[11px] tabular-nums">
                     {wordCount} words
                   </span>
@@ -160,7 +221,16 @@ export function Stage1Script({
                   )}
                 </div>
 
-                <div>
+                <div className="flex items-center gap-3">
+                  {hasAudit && (
+                    <button
+                      type="button"
+                      onClick={() => void handleAnalyzeClick()}
+                      className="text-xs text-blue-300 hover:text-blue-200"
+                    >
+                      Re-analyze
+                    </button>
+                  )}
                   <input
                     ref={fileInputRef}
                     type="file"
@@ -183,34 +253,42 @@ export function Stage1Script({
                 value={sourceText}
                 onChange={(e) => setSourceText(e.target.value)}
                 onBlur={() => void handleBlurSave()}
-                placeholder="Paste or type your chapter, scene, or screenplay here..."
-                className="smooth-scroll min-h-[460px] w-full flex-1 resize-none bg-transparent px-8 py-7 font-mono text-[13px] leading-[1.8] text-[#f1f5f9] placeholder:text-[#94a3b8]/55 focus:outline-none"
+                placeholder="Paste or type your raw chapter, scene, or screenplay here..."
+                className="smooth-scroll min-h-[450px] w-full flex-1 resize-none bg-transparent px-8 py-7 font-mono text-[13px] leading-[1.8] text-[#f1f5f9] placeholder:text-[#94a3b8]/55 focus:outline-none"
               />
             </div>
 
-            {/* Single Centered Primary CTA with Subtle Emerald Glow */}
+            {/* Post-Analysis switches primary CTA to `Continue to Cast & Sets →` */}
             <div className="mt-7 flex justify-center">
-              <motion.button
-                type="button"
-                whileHover={{ y: -1 }}
-                whileTap={{ scale: 0.97 }}
-                transition={{ type: "spring", stiffness: 400, damping: 28 }}
-                disabled={analyzing || !sourceText.trim()}
-                onClick={handleAnalyze}
-                className="inline-flex h-10 items-center gap-2 rounded-full bg-[#e2e8f0] px-7 text-xs font-semibold text-[#050811] shadow-[0_0_26px_rgba(52,211,153,0.18)] transition-colors hover:bg-white disabled:pointer-events-none disabled:opacity-45"
-              >
-                {analyzing ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>Analyzing Script...</span>
-                  </>
-                ) : (
-                  <>
-                    <Sparkles className="h-4 w-4 text-[#050811]" />
-                    <span>Analyze Script with Co-Director →</span>
-                  </>
-                )}
-              </motion.button>
+              {hasAudit ? (
+                <motion.button
+                  type="button"
+                  whileHover={{ y: -1 }}
+                  whileTap={{ scale: 0.97 }}
+                  transition={{ type: "spring", stiffness: 400, damping: 28 }}
+                  onClick={onOpenTransitionModal}
+                  className="inline-flex h-10 items-center gap-2 rounded-full bg-[#e2e8f0] px-7 text-xs font-semibold text-[#050811] shadow-[0_0_26px_rgba(52,211,153,0.2)] transition-colors hover:bg-white"
+                >
+                  <span>Continue to Cast &amp; Sets →</span>
+                </motion.button>
+              ) : (
+                <motion.button
+                  type="button"
+                  whileHover={{ y: -1 }}
+                  whileTap={{ scale: 0.97 }}
+                  transition={{ type: "spring", stiffness: 400, damping: 28 }}
+                  disabled={telemetry.running || !sourceText.trim()}
+                  onClick={() => void handleAnalyzeClick()}
+                  className="inline-flex h-10 items-center gap-2 rounded-full bg-[#e2e8f0] px-7 text-xs font-semibold text-[#050811] shadow-[0_0_26px_rgba(52,211,153,0.18)] transition-colors hover:bg-white disabled:pointer-events-none disabled:opacity-45"
+                >
+                  <Sparkles className="h-4 w-4 text-[#050811]" />
+                  <span>
+                    {telemetry.running
+                      ? `Analyzing (${telemetry.percent}%)...`
+                      : "Analyze Script with Co-Director →"}
+                  </span>
+                </motion.button>
+              )}
             </div>
           </motion.div>
         ) : (
@@ -219,10 +297,9 @@ export function Stage1Script({
             initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -8 }}
-            transition={{ duration: 0.18 }}
+            transition={{ duration: 0.16 }}
             className="flex flex-1 flex-col"
           >
-            {/* Audit & Episode Map View */}
             <div className="flex flex-1 flex-col rounded-2xl border border-[rgba(148,179,224,0.14)] bg-[#0b1120] shadow-[0_20px_50px_rgba(2,6,23,0.45)]">
               <div className="flex items-center justify-between border-b border-[rgba(148,179,224,0.1)] px-6 py-3.5">
                 <span className="text-xs font-medium text-[#94a3b8]">
@@ -230,11 +307,11 @@ export function Stage1Script({
                 </span>
                 <button
                   type="button"
-                  onClick={handleAnalyze}
-                  disabled={analyzing}
+                  onClick={() => void handleAnalyzeClick()}
+                  disabled={telemetry.running}
                   className="text-xs text-blue-300 hover:text-blue-200"
                 >
-                  {analyzing ? "Re-analyzing..." : "Re-run Analysis"}
+                  Re-run Analysis
                 </button>
               </div>
 
@@ -242,7 +319,7 @@ export function Stage1Script({
                 value={auditMd}
                 onChange={(e) => setAuditMd(e.target.value)}
                 onBlur={() => void onSaveProject({ auditMd })}
-                className="smooth-scroll min-h-[460px] w-full flex-1 resize-none bg-transparent px-8 py-7 font-mono text-[13px] leading-[1.75] text-[#e2e8f0] focus:outline-none"
+                className="smooth-scroll min-h-[450px] w-full flex-1 resize-none bg-transparent px-8 py-7 font-mono text-[13px] leading-[1.75] text-[#e2e8f0] focus:outline-none"
               />
             </div>
 
@@ -254,9 +331,9 @@ export function Stage1Script({
                 transition={{ type: "spring", stiffness: 400, damping: 28 }}
                 onClick={async () => {
                   await onSaveProject({ auditMd });
-                  onAdvanceStage(2);
+                  onOpenTransitionModal();
                 }}
-                className="inline-flex h-10 items-center gap-2 rounded-full bg-[#e2e8f0] px-7 text-xs font-semibold text-[#050811] shadow-[0_0_26px_rgba(52,211,153,0.18)] transition-colors hover:bg-white"
+                className="inline-flex h-10 items-center gap-2 rounded-full bg-[#e2e8f0] px-7 text-xs font-semibold text-[#050811] shadow-[0_0_26px_rgba(52,211,153,0.2)] transition-colors hover:bg-white"
               >
                 <span>Continue to Cast &amp; Sets</span>
                 <ArrowRight className="h-4 w-4" />

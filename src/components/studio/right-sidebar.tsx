@@ -4,16 +4,20 @@ import * as React from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   Camera,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Circle,
   Download,
   Heart,
   Image as ImageIcon,
   Loader2,
   Lock,
+  Paperclip,
   Plus,
   Send,
   Wand2,
+  X,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -43,13 +47,24 @@ import {
   type OpenRouterModelOption,
 } from "@/lib/pricing";
 import { cn } from "@/lib/utils";
-import type { StudioStage } from "@/types/studio";
+import {
+  type AnalysisChecklistSummary,
+  type CoDirectorAttachment,
+  parseProjectMeta,
+  type StudioStage,
+} from "@/types/studio";
 
 export interface ChatTurn {
   id: string;
   role: "user" | "assistant";
   content: string;
   liveApiUsed?: boolean;
+}
+
+export interface LiveChecklistProgress {
+  running: boolean;
+  stepIndex: number; // 0 = reading, 1 = splitting episodes, 2 = extracting entities, 3 = done
+  summary: AnalysisChecklistSummary | null;
 }
 
 interface RightSidebarProps {
@@ -67,6 +82,9 @@ interface RightSidebarProps {
   onSelectModel: (modelId: string) => void;
   onSendMessage: (text: string) => Promise<void>;
   onToggleAskBeforeGen: (checked: boolean) => Promise<void>;
+  checklistProgress: LiveChecklistProgress;
+  attachedAsset: CoDirectorAttachment | null;
+  onClearAttachedAsset: () => void;
   onQuickPatchInsert: () => Promise<void>;
   onQuickExtractLastFrame: () => Promise<void>;
 }
@@ -86,6 +104,9 @@ export function RightSidebar({
   onSelectModel,
   onSendMessage,
   onToggleAskBeforeGen,
+  checklistProgress,
+  attachedAsset,
+  onClearAttachedAsset,
   onQuickPatchInsert,
   onQuickExtractLastFrame,
 }: RightSidebarProps) {
@@ -96,6 +117,7 @@ export function RightSidebar({
   >(DEFAULT_OPENROUTER_MODELS);
   const [likedIds, setLikedIds] = React.useState<string[]>([]);
   const bottomRef = React.useRef<HTMLDivElement>(null);
+  const inputRef = React.useRef<HTMLInputElement>(null);
 
   React.useEffect(() => {
     let active = true;
@@ -116,6 +138,17 @@ export function RightSidebar({
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages.length, sendingChat]);
 
+  React.useEffect(() => {
+    if (attachedAsset) {
+      inputRef.current?.focus();
+    }
+  }, [attachedAsset]);
+
+  const projectMeta = React.useMemo(
+    () => parseProjectMeta(project?.paletteJson),
+    [project?.paletteJson]
+  );
+
   const toggleLiked = (id: string) => {
     setLikedIds((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
@@ -125,17 +158,29 @@ export function RightSidebar({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!input.trim() || sendingChat) return;
-    const text = input.trim();
+    const prefix = attachedAsset
+      ? `[Attached Asset: ${attachedAsset.label} (${attachedAsset.path})]\n`
+      : "";
+    const text = `${prefix}${input.trim()}`;
     setInput("");
+    onClearAttachedAsset();
     await onSendMessage(text);
   };
 
-  const autoModels = modelOptions.filter((m) => m.id === "openrouter/auto");
+  const autoModels = modelOptions.filter(
+    (m) => m.id === "openrouter/auto" || m.id === "openrouter/free"
+  );
   const freeModels = modelOptions.filter(
-    (m) => m.tier === "free" && m.id !== "openrouter/auto"
+    (m) =>
+      m.tier === "free" &&
+      m.id !== "openrouter/auto" &&
+      m.id !== "openrouter/free"
   );
   const paidModels = modelOptions.filter(
-    (m) => m.tier === "paid" && m.id !== "openrouter/auto"
+    (m) =>
+      m.tier === "paid" &&
+      m.id !== "openrouter/auto" &&
+      m.id !== "openrouter/free"
   );
 
   const generatedItems = [
@@ -165,6 +210,8 @@ export function RightSidebar({
       })),
   ];
 
+  const uploadsList = projectMeta.uploads ?? [];
+
   const likedItems = [
     ...assets
       .filter((a) => likedIds.includes(a.id))
@@ -175,6 +222,9 @@ export function RightSidebar({
       )
       .map((g) => ({ id: g.id, label: g.label })),
   ];
+
+  const summary = checklistProgress.summary ?? projectMeta.checklist ?? null;
+  const showChecklist = checklistProgress.running || Boolean(summary);
 
   return (
     <aside className="flex w-[320px] shrink-0 flex-col border-l border-[rgba(148,179,224,0.14)] bg-[#0b1120]/80">
@@ -196,7 +246,7 @@ export function RightSidebar({
           <SelectContent>
             {autoModels.length > 0 && (
               <SelectGroup>
-                <SelectLabel>Automatic Routing</SelectLabel>
+                <SelectLabel>Automatic Routers</SelectLabel>
                 {autoModels.map((m) => (
                   <SelectItem key={m.id} value={m.id}>
                     {m.label}
@@ -235,6 +285,52 @@ export function RightSidebar({
           />
         </div>
       </div>
+
+      {/* Live Step-by-Step Analysis / Build Progress Checklist */}
+      {showChecklist && (
+        <div className="border-b border-[rgba(148,179,224,0.12)] bg-[#050811]/55 px-3.5 py-3 space-y-2">
+          <div className="text-[10px] font-semibold uppercase tracking-wider text-[#94a3b8]">
+            Analysis Checklist
+          </div>
+
+          <ChecklistRow
+            done={
+              !checklistProgress.running || checklistProgress.stepIndex >= 1
+            }
+            active={
+              checklistProgress.running && checklistProgress.stepIndex === 0
+            }
+            text="Read the script"
+          />
+
+          <ChecklistRow
+            done={
+              (!checklistProgress.running && Boolean(summary)) ||
+              checklistProgress.stepIndex >= 2
+            }
+            active={
+              checklistProgress.running && checklistProgress.stepIndex === 1
+            }
+            text={
+              summary
+                ? `Split into ${summary.episodeCount} episode${summary.episodeCount === 1 ? "" : "s"}`
+                : "Splitting into episodes"
+            }
+          />
+
+          <ChecklistRow
+            done={!checklistProgress.running && Boolean(summary)}
+            active={
+              checklistProgress.running && checklistProgress.stepIndex >= 2
+            }
+            text={
+              summary
+                ? `Found: ${summary.characterCount} characters, ${summary.locationCount} locations, ${summary.propCount} props`
+                : "Extracting characters, locations & props"
+            }
+          />
+        </div>
+      )}
 
       {/* Chat Stream */}
       <ScrollArea className="flex-1">
@@ -415,19 +511,28 @@ export function RightSidebar({
                   </TabsContent>
 
                   <TabsContent value="uploads" className="space-y-1.5 pt-2">
-                    {project?.sourceText ? (
-                      <div className="rounded-lg border border-[rgba(148,179,224,0.12)] bg-[#050811]/70 px-2.5 py-2 text-[11px] text-[#cbd5e1]">
-                        <div className="font-medium text-[#f1f5f9]">
-                          {project.title} (Script)
-                        </div>
-                        <div className="font-mono text-[10px] text-[#94a3b8]">
-                          {project.sourceText.trim().split(/\s+/).length} words
-                        </div>
-                      </div>
-                    ) : (
+                    {uploadsList.length === 0 && !project?.sourceText ? (
                       <p className="py-3 text-center text-[11px] text-[#94a3b8]">
                         No uploaded files yet.
                       </p>
+                    ) : (
+                      <>
+                        {project?.sourceText && (
+                          <div className="rounded-lg border border-[rgba(148,179,224,0.12)] bg-[#050811]/70 px-2.5 py-1.5 text-[11px] text-[#cbd5e1]">
+                            <span className="font-medium text-[#f1f5f9]">
+                              {project.title} (Script)
+                            </span>
+                          </div>
+                        )}
+                        {uploadsList.map((u) => (
+                          <div
+                            key={u.id}
+                            className="rounded-lg border border-[rgba(148,179,224,0.12)] bg-[#050811]/70 px-2.5 py-1.5 text-[11px] text-[#e2e8f0] truncate"
+                          >
+                            {u.label}
+                          </div>
+                        ))}
+                      </>
                     )}
                   </TabsContent>
 
@@ -487,15 +592,37 @@ export function RightSidebar({
         </AnimatePresence>
       </div>
 
+      {/* Attached Asset Pill from `Edit with Co-Director` */}
+      {attachedAsset && (
+        <div className="flex items-center justify-between gap-2 border-t border-[rgba(147,197,253,0.3)] bg-blue-500/10 px-3 py-1.5 text-[11px] text-blue-100">
+          <span className="flex items-center gap-1.5 truncate">
+            <Paperclip className="h-3 w-3 shrink-0 text-blue-300" />
+            <span className="truncate">{attachedAsset.label}</span>
+          </span>
+          <button
+            type="button"
+            onClick={onClearAttachedAsset}
+            className="text-blue-200 hover:text-white"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Chat Input */}
       <form
         onSubmit={handleSubmit}
         className="flex items-center gap-1.5 border-t border-[rgba(148,179,224,0.12)] bg-[#0b1120] p-2.5"
       >
         <Input
+          ref={inputRef}
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          placeholder="Message Co-Director..."
+          placeholder={
+            attachedAsset
+              ? `Describe edit for ${attachedAsset.label}...`
+              : "Message Co-Director..."
+          }
           className="h-8 text-xs"
         />
         <motion.button
@@ -509,5 +636,39 @@ export function RightSidebar({
         </motion.button>
       </form>
     </aside>
+  );
+}
+
+function ChecklistRow({
+  done,
+  active,
+  text,
+}: {
+  done: boolean;
+  active: boolean;
+  text: string;
+}) {
+  return (
+    <div className="flex items-center gap-2 text-xs">
+      {active ? (
+        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-blue-400" />
+      ) : done ? (
+        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#34d399]" />
+      ) : (
+        <Circle className="h-3.5 w-3.5 shrink-0 text-[#94a3b8]/45" />
+      )}
+      <span
+        className={cn(
+          "truncate",
+          done
+            ? "text-[#e2e8f0]"
+            : active
+              ? "font-medium text-blue-200"
+              : "text-[#94a3b8]"
+        )}
+      >
+        {text}
+      </span>
+    </div>
   );
 }

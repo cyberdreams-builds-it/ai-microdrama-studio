@@ -3,23 +3,31 @@
 import * as React from "react";
 import { motion } from "framer-motion";
 import {
+  Check,
   ClipboardList,
   FileText,
   Film,
+  Loader2,
+  MapPin,
+  Package,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
+  User,
 } from "lucide-react";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import type { ClipRow, EpisodeRow } from "@/db/schema";
+import type { AssetRow, ClipRow, EpisodeRow, ProjectRow } from "@/db/schema";
 import { cn } from "@/lib/utils";
-import type { StudioStage } from "@/types/studio";
+import { parseProjectMeta, type StudioStage } from "@/types/studio";
 
 interface LeftSidebarProps {
+  project: ProjectRow | null;
+  assets: AssetRow[];
   episodes: EpisodeRow[];
   clips: ClipRow[];
   activeStage: StudioStage;
   activeEpisodeId: string | null;
+  generatingAssetIds: string[];
   onSelectEpisode: (episodeId: string) => void;
   onCreateEpisode: () => Promise<void>;
   onJumpToStage: (stage: StudioStage) => void;
@@ -27,10 +35,13 @@ interface LeftSidebarProps {
 }
 
 export function LeftSidebar({
+  project,
+  assets,
   episodes,
   clips,
   activeStage,
   activeEpisodeId,
+  generatingAssetIds,
   onSelectEpisode,
   onCreateEpisode,
   onJumpToStage,
@@ -41,17 +52,43 @@ export function LeftSidebar({
   const activeEpisode =
     episodes.find((e) => e.id === activeEpisodeId) ?? episodes[0] ?? null;
 
+  const projectMeta = React.useMemo(
+    () => parseProjectMeta(project?.paletteJson),
+    [project?.paletteJson]
+  );
+
+  const primaryAssets = React.useMemo(
+    () =>
+      assets.filter(
+        (a) =>
+          a.type !== "character_variant" &&
+          !projectMeta.assetMeta?.[a.id]?.parentAssetId
+      ),
+    [assets, projectMeta.assetMeta]
+  );
+
+  const characters = primaryAssets.filter(
+    (a) => a.type === "character_sheet" || a.type === "animal_sheet"
+  );
+  const locations = primaryAssets.filter((a) => a.type === "location_plate");
+  const props = primaryAssets.filter((a) => a.type === "prop_sheet");
+
+  const scrollToAsset = (assetId: string) => {
+    const el = document.getElementById(`asset-card-${assetId}`);
+    el?.scrollIntoView({ behavior: "smooth", block: "center" });
+  };
+
   return (
     <aside
       className={cn(
         "flex shrink-0 flex-col border-r border-[rgba(148,179,224,0.14)] bg-[#0b1120]/65 transition-[width] duration-200 [transition-timing-function:var(--ease-out)]",
-        collapsed ? "w-14" : "w-52"
+        collapsed ? "w-14" : "w-56"
       )}
     >
       <div className="flex h-11 items-center justify-between border-b border-[rgba(148,179,224,0.1)] px-3">
         {!collapsed && (
           <span className="text-[11px] font-medium text-[#94a3b8]">
-            Navigator
+            {activeStage === 2 ? "Visual Bible" : "Navigator"}
           </span>
         )}
         <button
@@ -68,104 +105,261 @@ export function LeftSidebar({
         </button>
       </div>
 
-      {/* Main Body: ONLY Full Manuscript + Post-Generation Episodes */}
       <ScrollArea className="flex-1">
-        <div className="p-2 space-y-5">
-          <motion.button
-            type="button"
-            whileTap={{ scale: 0.98 }}
-            onClick={() => onJumpToStage(1)}
-            title="Full Manuscript"
-            className={cn(
-              "flex w-full items-center gap-2.5 rounded-lg border px-2.5 py-2 text-left text-xs font-medium transition-colors",
-              activeStage === 1
-                ? "border-[rgba(147,197,253,0.45)] bg-blue-500/12 text-[#f1f5f9]"
-                : "border-transparent text-[#94a3b8] hover:bg-[rgba(24,39,72,0.35)] hover:text-[#f1f5f9]",
-              collapsed && "justify-center px-0"
-            )}
-          >
-            <FileText
-              className={cn(
-                "h-4 w-4 shrink-0",
-                activeStage === 1 ? "text-blue-400" : "text-[#94a3b8]"
-              )}
-            />
-            {!collapsed && <span className="truncate">Full Manuscript</span>}
-          </motion.button>
-
-          {/* Episodes List — Appears ONLY after episodes are generated */}
-          {episodes.length > 0 && (
-            <div className="space-y-1.5">
-              {!collapsed && (
-                <div className="flex items-center justify-between px-2">
-                  <span className="text-[11px] font-medium text-[#94a3b8]">
-                    Episodes
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => void onCreateEpisode()}
-                    title="Add Episode"
-                    className="rounded p-0.5 text-[#94a3b8] transition-colors hover:bg-[rgba(24,39,72,0.45)] hover:text-[#f1f5f9]"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              )}
-
+        {activeStage === 2 ? (
+          /* Stage 2 Tree: Grouped Characters (with Circular Face Avatars / Spinners), Locations, Props */
+          <div className="p-2 space-y-5">
+            {characters.length > 0 && (
               <div className="space-y-1">
-                {episodes.map((ep) => {
-                  const epClips = clips.filter((c) => c.episodeId === ep.id);
-                  const totalSec = epClips.reduce(
-                    (acc, c) => acc + (c.durationSec || 0),
-                    0
-                  );
-                  const isSelected =
-                    activeStage >= 3 && activeEpisode?.id === ep.id;
+                {!collapsed && (
+                  <div className="px-2 text-[10px] font-semibold uppercase tracking-wider text-[#94a3b8]">
+                    Characters ({characters.length})
+                  </div>
+                )}
+                {characters.map((c) => {
+                  const m = projectMeta.assetMeta?.[c.id];
+                  const avatarSrc = m?.lockedFacePath || c.localFilePath;
+                  const spinning = generatingAssetIds.includes(c.id);
 
                   return (
-                    <motion.button
-                      key={ep.id}
+                    <button
+                      key={c.id}
                       type="button"
-                      whileTap={{ scale: 0.98 }}
-                      onClick={() => onSelectEpisode(ep.id)}
-                      title={`Episode ${ep.episodeNumber}: ${ep.title}`}
+                      onClick={() => scrollToAsset(c.id)}
+                      title={c.label}
                       className={cn(
-                        "flex w-full items-center gap-2 rounded-lg border px-2.5 py-2 text-left transition-colors",
-                        isSelected
-                          ? "border-[rgba(147,197,253,0.45)] bg-blue-500/12 text-[#f1f5f9]"
-                          : "border-transparent text-[#94a3b8] hover:bg-[rgba(24,39,72,0.35)] hover:text-[#f1f5f9]",
+                        "flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-xs text-[#cbd5e1] transition-colors hover:bg-[rgba(24,39,72,0.4)] hover:text-[#f1f5f9]",
                         collapsed && "justify-center px-0"
                       )}
                     >
-                      <Film
-                        className={cn(
-                          "h-3.5 w-3.5 shrink-0",
-                          isSelected ? "text-blue-400" : "text-[#94a3b8]"
+                      <span className="relative flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[rgba(148,179,224,0.25)] bg-[#050811]">
+                        {spinning ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-400" />
+                        ) : avatarSrc ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={`/api/media?path=${encodeURIComponent(avatarSrc)}`}
+                            alt={c.label}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <User className="h-3 w-3 text-[#94a3b8]" />
                         )}
-                      />
+                      </span>
                       {!collapsed && (
-                        <span className="flex min-w-0 flex-1 flex-col">
-                          <span className="flex items-center justify-between gap-1 text-xs font-medium">
-                            <span>Ep {ep.episodeNumber}</span>
-                            <span className="font-mono text-[10px] tabular-nums text-[#94a3b8]">
-                              {totalSec > 0 ? `${totalSec}s` : "60s"}
-                            </span>
-                          </span>
-                          <span className="truncate text-[11px] opacity-80">
-                            {ep.title}
-                          </span>
+                        <span className="flex flex-1 items-center justify-between gap-1 truncate">
+                          <span className="truncate">{c.label}</span>
+                          {c.localFilePath && !spinning && (
+                            <Check className="h-3 w-3 shrink-0 text-[#34d399]" />
+                          )}
                         </span>
                       )}
-                    </motion.button>
+                    </button>
                   );
                 })}
               </div>
-            </div>
-          )}
-        </div>
+            )}
+
+            {locations.length > 0 && (
+              <div className="space-y-1">
+                {!collapsed && (
+                  <div className="px-2 text-[10px] font-semibold uppercase tracking-wider text-[#94a3b8]">
+                    Locations ({locations.length})
+                  </div>
+                )}
+                {locations.map((loc) => {
+                  const spinning = generatingAssetIds.includes(loc.id);
+                  return (
+                    <button
+                      key={loc.id}
+                      type="button"
+                      onClick={() => scrollToAsset(loc.id)}
+                      title={loc.label}
+                      className={cn(
+                        "flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-xs text-[#cbd5e1] transition-colors hover:bg-[rgba(24,39,72,0.4)] hover:text-[#f1f5f9]",
+                        collapsed && "justify-center px-0"
+                      )}
+                    >
+                      <span className="flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[rgba(148,179,224,0.2)] bg-[#050811]">
+                        {spinning ? (
+                          <Loader2 className="h-3 w-3 animate-spin text-blue-400" />
+                        ) : loc.localFilePath ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={`/api/media?path=${encodeURIComponent(loc.localFilePath)}`}
+                            alt={loc.label}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <MapPin className="h-3 w-3 text-sky-300" />
+                        )}
+                      </span>
+                      {!collapsed && (
+                        <span className="flex flex-1 items-center justify-between gap-1 truncate">
+                          <span className="truncate">{loc.label}</span>
+                          {loc.localFilePath && !spinning && (
+                            <Check className="h-3 w-3 shrink-0 text-[#34d399]" />
+                          )}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {props.length > 0 && (
+              <div className="space-y-1">
+                {!collapsed && (
+                  <div className="px-2 text-[10px] font-semibold uppercase tracking-wider text-[#94a3b8]">
+                    Props ({props.length})
+                  </div>
+                )}
+                {props.map((p) => {
+                  const spinning = generatingAssetIds.includes(p.id);
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => scrollToAsset(p.id)}
+                      title={p.label}
+                      className={cn(
+                        "flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-xs text-[#cbd5e1] transition-colors hover:bg-[rgba(24,39,72,0.4)] hover:text-[#f1f5f9]",
+                        collapsed && "justify-center px-0"
+                      )}
+                    >
+                      <span className="flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[rgba(148,179,224,0.2)] bg-[#050811]">
+                        {spinning ? (
+                          <Loader2 className="h-3 w-3 animate-spin text-blue-400" />
+                        ) : p.localFilePath ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={`/api/media?path=${encodeURIComponent(p.localFilePath)}`}
+                            alt={p.label}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <Package className="h-3 w-3 text-[#94a3b8]" />
+                        )}
+                      </span>
+                      {!collapsed && (
+                        <span className="flex flex-1 items-center justify-between gap-1 truncate">
+                          <span className="truncate">{p.label}</span>
+                          {p.localFilePath && !spinning && (
+                            <Check className="h-3 w-3 shrink-0 text-[#34d399]" />
+                          )}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {primaryAssets.length === 0 && !collapsed && (
+              <p className="px-2.5 py-4 text-xs text-[#94a3b8]">
+                No cast or location assets yet.
+              </p>
+            )}
+          </div>
+        ) : (
+          /* Stage 1 / 3 / 4 Navigator: Full Manuscript + Episodes */
+          <div className="p-2 space-y-5">
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.98 }}
+              onClick={() => onJumpToStage(1)}
+              title="Full Manuscript"
+              className={cn(
+                "flex w-full items-center gap-2.5 rounded-lg border px-2.5 py-2 text-left text-xs font-medium transition-colors",
+                activeStage === 1
+                  ? "border-[rgba(147,197,253,0.45)] bg-blue-500/12 text-[#f1f5f9]"
+                  : "border-transparent text-[#94a3b8] hover:bg-[rgba(24,39,72,0.35)] hover:text-[#f1f5f9]",
+                collapsed && "justify-center px-0"
+              )}
+            >
+              <FileText
+                className={cn(
+                  "h-4 w-4 shrink-0",
+                  activeStage === 1 ? "text-blue-400" : "text-[#94a3b8]"
+                )}
+              />
+              {!collapsed && <span className="truncate">Full Manuscript</span>}
+            </motion.button>
+
+            {episodes.length > 0 && (
+              <div className="space-y-1.5">
+                {!collapsed && (
+                  <div className="flex items-center justify-between px-2">
+                    <span className="text-[11px] font-medium text-[#94a3b8]">
+                      Episodes
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void onCreateEpisode()}
+                      title="Add Episode"
+                      className="rounded p-0.5 text-[#94a3b8] transition-colors hover:bg-[rgba(24,39,72,0.45)] hover:text-[#f1f5f9]"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                <div className="space-y-1">
+                  {episodes.map((ep) => {
+                    const epClips = clips.filter((c) => c.episodeId === ep.id);
+                    const totalSec = epClips.reduce(
+                      (acc, c) => acc + (c.durationSec || 0),
+                      0
+                    );
+                    const isSelected =
+                      activeStage >= 3 && activeEpisode?.id === ep.id;
+
+                    return (
+                      <motion.button
+                        key={ep.id}
+                        type="button"
+                        whileTap={{ scale: 0.98 }}
+                        onClick={() => onSelectEpisode(ep.id)}
+                        title={`Episode ${ep.episodeNumber}: ${ep.title}`}
+                        className={cn(
+                          "flex w-full items-center gap-2 rounded-lg border px-2.5 py-2 text-left transition-colors",
+                          isSelected
+                            ? "border-[rgba(147,197,253,0.45)] bg-blue-500/12 text-[#f1f5f9]"
+                            : "border-transparent text-[#94a3b8] hover:bg-[rgba(24,39,72,0.35)] hover:text-[#f1f5f9]",
+                          collapsed && "justify-center px-0"
+                        )}
+                      >
+                        <Film
+                          className={cn(
+                            "h-3.5 w-3.5 shrink-0",
+                            isSelected ? "text-blue-400" : "text-[#94a3b8]"
+                          )}
+                        />
+                        {!collapsed && (
+                          <span className="flex min-w-0 flex-1 flex-col">
+                            <span className="flex items-center justify-between gap-1 text-xs font-medium">
+                              <span>Ep {ep.episodeNumber}</span>
+                              <span className="font-mono text-[10px] tabular-nums text-[#94a3b8]">
+                                {totalSec > 0 ? `${totalSec}s` : "60s"}
+                              </span>
+                            </span>
+                            <span className="truncate text-[11px] opacity-80">
+                              {ep.title}
+                            </span>
+                          </span>
+                        )}
+                      </motion.button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </ScrollArea>
 
-      {/* Bottom-Pinned Sleek Collapsed Continuity Drawer Trigger */}
+      {/* Bottom-Pinned Collapsed Continuity Drawer Trigger */}
       <div className="mt-auto border-t border-[rgba(148,179,224,0.1)] p-2">
         <motion.button
           type="button"

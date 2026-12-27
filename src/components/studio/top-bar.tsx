@@ -40,16 +40,21 @@ import {
   type VideoModelId,
 } from "@/lib/adapters/types";
 import { cn, formatUsd } from "@/lib/utils";
-import type {
-  ApiKeysStatus,
-  StudioSnapshot,
-  StudioStage,
+import {
+  type ApiKeysStatus,
+  formatTimerMmSs,
+  parseProjectMeta,
+  STYLE_PRESETS,
+  type StudioSnapshot,
+  type StudioStage,
 } from "@/types/studio";
 
 interface TopBarProps {
   snapshot: StudioSnapshot;
   activeStage: StudioStage;
   onStageChange: (stage: StudioStage) => void;
+  scriptTimerSec: number | null;
+  castTimerSec: number | null;
   onUpdateProjectDefaults: (patch: {
     title?: string;
     defaultAspectRatio?: AspectRatio;
@@ -67,17 +72,12 @@ interface TopBarProps {
   setSettingsOpen: (open: boolean) => void;
 }
 
-const STAGES: { id: StudioStage; label: string }[] = [
-  { id: 1, label: "Script" },
-  { id: 2, label: "Cast & Sets" },
-  { id: 3, label: "Episodes" },
-  { id: 4, label: "Edit" },
-];
-
 export function TopBar({
   snapshot,
   activeStage,
   onStageChange,
+  scriptTimerSec,
+  castTimerSec,
   onUpdateProjectDefaults,
   onUpdateSettings,
   settingsOpen,
@@ -99,6 +99,33 @@ export function TopBar({
   React.useEffect(() => {
     setCapInput(settings.maxSessionSpendUsd.toFixed(2));
   }, [settings.maxSessionSpendUsd]);
+
+  const meta = React.useMemo(
+    () => parseProjectMeta(activeProject?.paletteJson),
+    [activeProject?.paletteJson]
+  );
+
+  const lockedStyleLabel = React.useMemo(() => {
+    if (!meta.formatLocked) return null;
+    const preset = STYLE_PRESETS.find((s) => s.id === meta.stylePreset);
+    return preset?.label ?? "Cinematic Film";
+  }, [meta.formatLocked, meta.stylePreset]);
+
+  const primaryAssets = snapshot.assets.filter(
+    (a) =>
+      a.type !== "character_variant" &&
+      !meta.assetMeta?.[a.id]?.parentAssetId
+  );
+  const readyAssetsCount = primaryAssets.filter((a) =>
+    Boolean(a.localFilePath)
+  ).length;
+
+  const readyClipsCount = snapshot.clips.filter(
+    (c) =>
+      c.status === "passed" ||
+      c.status === "upscaled" ||
+      Boolean(c.localVideoPath)
+  ).length;
 
   const commitTitle = async () => {
     const trimmed = titleDraft.trim() || "Untitled Script";
@@ -127,10 +154,50 @@ export function TopBar({
     }
   };
 
+  const stages: {
+    id: StudioStage;
+    label: string;
+    badgeText?: string | null;
+  }[] = [
+    {
+      id: 1,
+      label: "Script",
+      badgeText:
+        scriptTimerSec !== null && scriptTimerSec > 0
+          ? formatTimerMmSs(scriptTimerSec)
+          : null,
+    },
+    {
+      id: 2,
+      label: "Cast & Sets",
+      badgeText:
+        primaryAssets.length > 0
+          ? `${readyAssetsCount}/${primaryAssets.length}${
+              castTimerSec !== null ? ` ${formatTimerMmSs(castTimerSec)}` : ""
+            }`
+          : castTimerSec !== null
+            ? formatTimerMmSs(castTimerSec)
+            : null,
+    },
+    {
+      id: 3,
+      label: "Episodes",
+      badgeText:
+        snapshot.clips.length > 0
+          ? `${readyClipsCount}/${snapshot.clips.length}`
+          : null,
+    },
+    {
+      id: 4,
+      label: "Edit",
+      badgeText: null,
+    },
+  ];
+
   return (
     <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-[rgba(148,179,224,0.14)] bg-[#0b1120]/90 px-4 backdrop-blur-md">
-      {/* Left: [← Home] + Editable Project Title */}
-      <div className="flex flex-1 items-center gap-2 min-w-0">
+      {/* Left: [← Home] + Editable Project Title + Subtle Format/Style Subtitle */}
+      <div className="flex flex-1 items-center gap-2.5 min-w-0">
         <Link
           href="/"
           title="Back to Launch Screen"
@@ -140,27 +207,34 @@ export function TopBar({
           <span className="hidden sm:inline">Home</span>
         </Link>
 
-        <input
-          type="text"
-          value={titleDraft}
-          onChange={(e) => setTitleDraft(e.target.value)}
-          onBlur={() => void commitTitle()}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.currentTarget.blur();
-            }
-          }}
-          aria-label="Project title"
-          className="h-8 min-w-[96px] w-full max-w-[14rem] truncate rounded-md border border-transparent bg-transparent px-2 text-sm font-semibold text-[#f1f5f9] transition-colors hover:border-[rgba(148,179,224,0.16)] hover:bg-[#050811]/50 focus:border-[rgba(147,197,253,0.45)] focus:bg-[#050811]/80 focus:outline-none"
-        />
+        <div className="flex min-w-0 flex-col">
+          <input
+            type="text"
+            value={titleDraft}
+            onChange={(e) => setTitleDraft(e.target.value)}
+            onBlur={() => void commitTitle()}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.currentTarget.blur();
+              }
+            }}
+            aria-label="Project title"
+            className="h-6 min-w-[96px] w-full max-w-[14rem] truncate rounded border border-transparent bg-transparent px-1.5 text-xs font-semibold text-[#f1f5f9] transition-colors hover:border-[rgba(148,179,224,0.16)] hover:bg-[#050811]/50 focus:border-[rgba(147,197,253,0.45)] focus:bg-[#050811]/80 focus:outline-none"
+          />
+          {lockedStyleLabel && activeProject && (
+            <span className="truncate px-1.5 text-[10px] text-[#94a3b8]">
+              {activeProject.defaultAspectRatio} · {lockedStyleLabel}
+            </span>
+          )}
+        </div>
       </div>
 
-      {/* Center: Fluid 4-Stage Stepper with Gliding layoutId Pill & Sapphire Dot */}
+      {/* Center: Animated 4-Stage Stepper with Live MM:SS Timers & Ready/Total Counts */}
       <nav
         aria-label="Production stages"
         className="flex items-center gap-1 rounded-xl border border-[rgba(148,179,224,0.14)] bg-[#050811]/85 p-1"
       >
-        {STAGES.map((stage, idx) => {
+        {stages.map((stage, idx) => {
           const isActive = activeStage === stage.id;
           return (
             <React.Fragment key={stage.id}>
@@ -191,6 +265,11 @@ export function TopBar({
                   {stage.id}
                 </span>
                 <span className="relative z-10">{stage.label}</span>
+                {stage.badgeText && (
+                  <span className="relative z-10 rounded bg-black/35 px-1.5 py-0.5 font-mono text-[10px] text-blue-200 tabular-nums">
+                    {stage.badgeText}
+                  </span>
+                )}
                 {isActive && (
                   <motion.span
                     layoutId="active-stage-dot"
@@ -204,7 +283,7 @@ export function TopBar({
                   />
                 )}
               </motion.button>
-              {idx < STAGES.length - 1 && (
+              {idx < stages.length - 1 && (
                 <span className="px-0.5 text-[10px] text-[#94a3b8]/35 select-none">
                   →
                 </span>
@@ -214,7 +293,7 @@ export function TopBar({
         })}
       </nav>
 
-      {/* Right: Compact [Wallet / Spend: $0.00 / $5.00] Badge + [Settings ⚙] */}
+      {/* Right: Compact [Spend: $0.00 / $5.00] Badge + [Settings ⚙] */}
       <div className="flex flex-1 items-center justify-end gap-2">
         <motion.button
           type="button"
@@ -252,7 +331,7 @@ export function TopBar({
             </Button>
           </DialogTrigger>
 
-          <DialogContent className="max-w-lg border-[rgba(148,179,224,0.22)] bg-[rgba(11,17,32,0.92)] text-[#f1f5f9] backdrop-blur-2xl">
+          <DialogContent className="max-w-lg border-[rgba(148,179,224,0.22)] bg-[rgba(11,17,32,0.94)] text-[#f1f5f9] backdrop-blur-2xl">
             <DialogHeader>
               <DialogTitle>Studio Settings &amp; Spend Guard</DialogTitle>
               <DialogDescription className="text-[#94a3b8]">
@@ -263,7 +342,7 @@ export function TopBar({
 
             <div className="space-y-4 pt-2">
               {activeProject && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="space-y-1.5">
                     <label className="text-xs font-medium text-[#cbd5e1]">
                       Default Aspect Ratio
@@ -397,33 +476,6 @@ export function TopBar({
                       </SelectContent>
                     </Select>
                   </div>
-
-                  <div className="space-y-1.5 sm:col-span-2">
-                    <label className="text-xs font-medium text-[#cbd5e1]">
-                      Visual Look
-                    </label>
-                    <Select
-                      value={activeProject.visualLook}
-                      onValueChange={(val) =>
-                        onUpdateProjectDefaults({ visualLook: val })
-                      }
-                    >
-                      <SelectTrigger>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectGroup>
-                          <SelectLabel>Series Look</SelectLabel>
-                          <SelectItem value="cinematic_film">
-                            Cinematic Film Realism
-                          </SelectItem>
-                          <SelectItem value="raw_documentary">
-                            Raw Camera / Documentary Realism
-                          </SelectItem>
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
-                  </div>
                 </div>
               )}
 
@@ -451,8 +503,8 @@ export function TopBar({
                   onSubmit={handleSaveCap}
                   className="flex items-center justify-between gap-2 pt-1"
                 >
-                  <div className="flex items-center gap-2 flex-1">
-                    <span className="text-xs text-[#94a3b8] whitespace-nowrap">
+                  <div className="flex flex-1 items-center gap-2">
+                    <span className="whitespace-nowrap text-xs text-[#94a3b8]">
                       Cap (USD):
                     </span>
                     <Input

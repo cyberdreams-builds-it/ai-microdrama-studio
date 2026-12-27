@@ -7,13 +7,18 @@ import { ContinuityDrawer } from "@/components/studio/continuity-drawer";
 import { LeftSidebar } from "@/components/studio/left-sidebar";
 import {
   type ChatTurn,
+  type LiveChecklistProgress,
   RightSidebar,
 } from "@/components/studio/right-sidebar";
-import { Stage1Script } from "@/components/studio/stage-1-script";
+import {
+  type LiveAnalysisTelemetry,
+  Stage1Script,
+} from "@/components/studio/stage-1-script";
 import { Stage2Assets } from "@/components/studio/stage-2-assets";
 import { Stage3Clips } from "@/components/studio/stage-3-clips";
 import { Stage4Edit } from "@/components/studio/stage-4-edit";
 import { TopBar } from "@/components/studio/top-bar";
+import { TransitionSetupModal } from "@/components/studio/transition-setup-modal";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -24,12 +29,15 @@ import {
 } from "@/components/ui/dialog";
 import type { AspectRatio, QueueTier } from "@/lib/adapters/types";
 import { formatUsd } from "@/lib/utils";
-import type {
-  ContinuityLedgerData,
-  PendingGenerationConfirm,
-  SpendAlertState,
-  StudioSnapshot,
-  StudioStage,
+import {
+  type AnalysisChecklistSummary,
+  type CoDirectorAttachment,
+  type ContinuityLedgerData,
+  parseProjectMeta,
+  type PendingGenerationConfirm,
+  type SpendAlertState,
+  type StudioSnapshot,
+  type StudioStage,
 } from "@/types/studio";
 
 const stageTransitionVariants = {
@@ -49,6 +57,14 @@ const stageTransitionVariants = {
     scale: 0.99,
   }),
 };
+
+const ANALYSIS_PHASES: { upToPct: number; label: string; stepIndex: number }[] =
+  [
+    { upToPct: 24, label: "Reading raw manuscript", stepIndex: 0 },
+    { upToPct: 58, label: "Finding the episodes", stepIndex: 1 },
+    { upToPct: 86, label: "Finding places and props", stepIndex: 2 },
+    { upToPct: 100, label: "Compiling visual bible audit", stepIndex: 2 },
+  ];
 
 export function StudioWorkspace({
   initialSnapshot,
@@ -80,6 +96,7 @@ export function StudioWorkspace({
   );
   const [settingsOpen, setSettingsOpen] = React.useState(false);
   const [continuityOpen, setContinuityOpen] = React.useState(false);
+  const [transitionModalOpen, setTransitionModalOpen] = React.useState(false);
   const [spendAlert, setSpendAlert] = React.useState<SpendAlertState | null>(
     null
   );
@@ -90,6 +107,8 @@ export function StudioWorkspace({
 
   const [selectedModel, setSelectedModel] = React.useState("z-ai/glm-5.3:free");
   const [sendingChat, setSendingChat] = React.useState(false);
+  const [attachedAsset, setAttachedAsset] =
+    React.useState<CoDirectorAttachment | null>(null);
   const [messages, setMessages] = React.useState<ChatTurn[]>([
     {
       id: "welcome",
@@ -98,6 +117,87 @@ export function StudioWorkspace({
         "Co-Director ready (Engine 1 v3.0).\n\nPaste or upload your script on Stage 1 and click Analyze Script with Co-Director when you are ready to map episodes.",
     },
   ]);
+
+  // Stage 1 Live Analysis Telemetry + Pause Ref
+  const activeProject = snapshot.activeProject;
+  const projectMeta = React.useMemo(
+    () => parseProjectMeta(activeProject?.paletteJson),
+    [activeProject?.paletteJson]
+  );
+
+  const [analysisTelemetry, setAnalysisTelemetry] =
+    React.useState<LiveAnalysisTelemetry>({
+      running: false,
+      paused: false,
+      percent: 0,
+      phaseText: "Reading raw manuscript",
+      elapsedSec: projectMeta.analysisElapsedSec ?? 0,
+    });
+  const analysisPausedRef = React.useRef(false);
+
+  const [checklistProgress, setChecklistProgress] =
+    React.useState<LiveChecklistProgress>({
+      running: false,
+      stepIndex: projectMeta.checklist ? 3 : 0,
+      summary: projectMeta.checklist ?? null,
+    });
+
+  // Sync persisted analysis elapsed time & checklist when switching projects
+  React.useEffect(() => {
+    if (!analysisTelemetry.running) {
+      setAnalysisTelemetry((prev) => ({
+        ...prev,
+        elapsedSec: projectMeta.analysisElapsedSec ?? 0,
+      }));
+      setChecklistProgress({
+        running: false,
+        stepIndex: projectMeta.checklist ? 3 : 0,
+        summary: projectMeta.checklist ?? null,
+      });
+    }
+  }, [
+    activeProject?.id,
+    projectMeta.analysisElapsedSec,
+    projectMeta.checklist,
+    analysisTelemetry.running,
+  ]);
+
+  // Stage 2 Compiling Skeleton + Active Asset Generation Spinners & Live Timer
+  const [compilingCast, setCompilingCast] = React.useState(false);
+  const [compilingElapsedSec, setCompilingElapsedSec] = React.useState(0);
+  const [generatingAssetIds, setGeneratingAssetIds] = React.useState<string[]>(
+    []
+  );
+  const [castLiveSec, setCastLiveSec] = React.useState<number | null>(null);
+
+  const handleSetAssetGenerating = React.useCallback(
+    (assetId: string, active: boolean) => {
+      setGeneratingAssetIds((prev) => {
+        if (active) {
+          return prev.includes(assetId) ? prev : [...prev, assetId];
+        }
+        return prev.filter((id) => id !== assetId);
+      });
+    },
+    []
+  );
+
+  const isCastActive = compilingCast || generatingAssetIds.length > 0;
+
+  React.useEffect(() => {
+    if (!isCastActive) {
+      setCastLiveSec(null);
+      return;
+    }
+    setCastLiveSec((prev) => (prev === null ? 0 : prev));
+    const timer = window.setInterval(() => {
+      setCastLiveSec((prev) => (prev ?? 0) + 1);
+      if (compilingCast) {
+        setCompilingElapsedSec((prev) => prev + 1);
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isCastActive, compilingCast]);
 
   const showToast = React.useCallback((msg: string) => {
     setToastMessage(msg);
@@ -179,11 +279,207 @@ export function StudioWorkspace({
     [snapshot.settings]
   );
 
-  const activeProject = snapshot.activeProject;
   const activeEpisode =
     snapshot.episodes.find((e) => e.id === activeEpisodeId) ??
     snapshot.episodes[0] ??
     null;
+
+  const handleStartAnalyze = async (
+    sourceText: string
+  ): Promise<string | null> => {
+    if (!activeProject || analysisTelemetry.running) return null;
+
+    analysisPausedRef.current = false;
+    let localElapsed = 0;
+    let localPct = 4;
+
+    setAnalysisTelemetry({
+      running: true,
+      paused: false,
+      percent: 4,
+      phaseText: ANALYSIS_PHASES[0].label,
+      elapsedSec: 0,
+    });
+    setChecklistProgress({
+      running: true,
+      stepIndex: 0,
+      summary: null,
+    });
+
+    const elapsedInterval = window.setInterval(() => {
+      if (analysisPausedRef.current) return;
+      localElapsed += 1;
+      setAnalysisTelemetry((prev) => ({
+        ...prev,
+        elapsedSec: localElapsed,
+      }));
+    }, 1000);
+
+    const progressInterval = window.setInterval(() => {
+      if (analysisPausedRef.current) return;
+      localPct = Math.min(92, localPct + (localPct < 55 ? 7 : 3));
+      const phase =
+        ANALYSIS_PHASES.find((p) => localPct <= p.upToPct) ??
+        ANALYSIS_PHASES[ANALYSIS_PHASES.length - 1];
+
+      setAnalysisTelemetry((prev) => ({
+        ...prev,
+        percent: localPct,
+        phaseText: phase.label,
+      }));
+      setChecklistProgress((prev) => ({
+        ...prev,
+        stepIndex: phase.stepIndex,
+      }));
+    }, 380);
+
+    try {
+      const res = await fetch("/api/analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          projectId: activeProject.id,
+          sourceText,
+          model: selectedModel,
+        }),
+      });
+
+      // Wait cleanly if user paused mid-flight before finishing 100%
+      while (analysisPausedRef.current) {
+        await new Promise((r) => setTimeout(r, 250));
+      }
+
+      window.clearInterval(elapsedInterval);
+      window.clearInterval(progressInterval);
+
+      if (await handleApiError(res)) {
+        setAnalysisTelemetry((prev) => ({
+          ...prev,
+          running: false,
+          paused: false,
+        }));
+        setChecklistProgress((prev) => ({
+          ...prev,
+          running: false,
+        }));
+        return null;
+      }
+
+      const data = (await res.json()) as {
+        auditMd: string;
+        checklist?: AnalysisChecklistSummary;
+      };
+
+      const finalElapsed = Math.max(1, localElapsed);
+
+      // Persist final elapsed analysis timer in project paletteJson
+      const refreshedRes = await fetch(
+        `/api/studio?projectId=${encodeURIComponent(activeProject.id)}`,
+        { cache: "no-store" }
+      );
+      if (refreshedRes.ok) {
+        const refreshedSnap = (await refreshedRes.json()) as StudioSnapshot;
+        if (refreshedSnap.activeProject) {
+          const latestMeta = parseProjectMeta(
+            refreshedSnap.activeProject.paletteJson
+          );
+          const mergedMeta = {
+            ...latestMeta,
+            analysisElapsedSec: finalElapsed,
+          };
+          await fetch("/api/studio", {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              project: {
+                id: activeProject.id,
+                paletteJson: JSON.stringify(mergedMeta),
+              },
+            }),
+          });
+        }
+      }
+
+      setAnalysisTelemetry({
+        running: false,
+        paused: false,
+        percent: 100,
+        phaseText: "Analysis complete",
+        elapsedSec: finalElapsed,
+      });
+
+      setChecklistProgress({
+        running: false,
+        stepIndex: 3,
+        summary: data.checklist ?? null,
+      });
+
+      await refreshStudio(activeProject.id);
+      showToast("Script analyzed — episodes, cast, locations & props extracted");
+      return data.auditMd;
+    } catch {
+      window.clearInterval(elapsedInterval);
+      window.clearInterval(progressInterval);
+      setAnalysisTelemetry((prev) => ({
+        ...prev,
+        running: false,
+        paused: false,
+      }));
+      setChecklistProgress((prev) => ({
+        ...prev,
+        running: false,
+      }));
+      showToast("Script analysis encountered an error");
+      return null;
+    }
+  };
+
+  const handleTogglePauseAnalyze = () => {
+    analysisPausedRef.current = !analysisPausedRef.current;
+    setAnalysisTelemetry((prev) => ({
+      ...prev,
+      paused: analysisPausedRef.current,
+    }));
+  };
+
+  const handleConfirmTransitionModal = async (selection: {
+    aspectRatio: AspectRatio;
+    stylePreset: string;
+    visualLook: "cinematic_film" | "raw_documentary";
+    buildScope: "ep1" | "all";
+  }) => {
+    if (!activeProject) return;
+    const nextMeta = {
+      ...projectMeta,
+      stylePreset: selection.stylePreset,
+      buildScope: selection.buildScope,
+      formatLocked: true,
+    };
+
+    const res = await fetch("/api/studio", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        project: {
+          id: activeProject.id,
+          defaultAspectRatio: selection.aspectRatio,
+          visualLook: selection.visualLook,
+          paletteJson: JSON.stringify(nextMeta),
+        },
+      }),
+    });
+
+    if (!(await handleApiError(res))) {
+      await refreshStudio(activeProject.id);
+      setTransitionModalOpen(false);
+      setCompilingElapsedSec(0);
+      setCompilingCast(true);
+      navigateToStage(2);
+      window.setTimeout(() => {
+        setCompilingCast(false);
+      }, 950);
+    }
+  };
 
   const handleSendChat = async (text: string) => {
     const userTurn: ChatTurn = {
@@ -262,13 +558,21 @@ export function StudioWorkspace({
     }
   };
 
+  const scriptTimerSec = analysisTelemetry.running
+    ? Math.max(1, analysisTelemetry.elapsedSec)
+    : projectMeta.analysisElapsedSec && projectMeta.analysisElapsedSec > 0
+      ? projectMeta.analysisElapsedSec
+      : null;
+
   return (
     <div className="flex h-dvh w-screen flex-col overflow-hidden bg-[#050811] text-[#f1f5f9]">
-      {/* Minimal Top Bar with Gliding layoutId Stepper */}
+      {/* Minimal Top Bar with Gliding layoutId Stepper & Live Timers */}
       <TopBar
         snapshot={snapshot}
         activeStage={activeStage}
         onStageChange={navigateToStage}
+        scriptTimerSec={scriptTimerSec}
+        castTimerSec={castLiveSec}
         onUpdateProjectDefaults={async (patch) => {
           if (!activeProject) return;
           const res = await fetch("/api/studio", {
@@ -348,12 +652,15 @@ export function StudioWorkspace({
 
       {/* 3-Column Decluttered Studio Body */}
       <div className="flex flex-1 min-h-0 overflow-hidden">
-        {/* Quiet Narrow Collapsible Left Sidebar with Bottom-Pinned Continuity Trigger */}
+        {/* Quiet Collapsible Left Sidebar with Stage 2 Asset Tree + Continuity Trigger */}
         <LeftSidebar
+          project={activeProject}
+          assets={snapshot.assets}
           episodes={snapshot.episodes}
           clips={snapshot.clips}
           activeStage={activeStage}
           activeEpisodeId={activeEpisode?.id ?? null}
+          generatingAssetIds={generatingAssetIds}
           onSelectEpisode={(epId) => {
             setActiveEpisodeId(epId);
             navigateToStage(3);
@@ -389,6 +696,7 @@ export function StudioWorkspace({
                 {activeStage === 1 ? (
                   <Stage1Script
                     project={activeProject}
+                    telemetry={analysisTelemetry}
                     onSaveProject={async (patch) => {
                       const res = await fetch("/api/studio", {
                         method: "PATCH",
@@ -401,28 +709,19 @@ export function StudioWorkspace({
                         await refreshStudio(activeProject.id);
                       }
                     }}
-                    onAnalyzeScript={async (sourceText) => {
-                      const res = await fetch("/api/analyze", {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({
-                          projectId: activeProject.id,
-                          sourceText,
-                          model: selectedModel,
-                        }),
-                      });
-                      if (await handleApiError(res)) return null;
-                      const data = (await res.json()) as { auditMd: string };
-                      await refreshStudio(activeProject.id);
-                      showToast("Script analyzed and episodes mapped");
-                      return data.auditMd;
-                    }}
-                    onAdvanceStage={navigateToStage}
+                    onStartAnalyze={handleStartAnalyze}
+                    onTogglePauseAnalyze={handleTogglePauseAnalyze}
+                    onOpenTransitionModal={() => setTransitionModalOpen(true)}
                   />
                 ) : activeStage === 2 ? (
                   <Stage2Assets
                     project={activeProject}
                     assets={snapshot.assets}
+                    episodes={snapshot.episodes}
+                    compilingCast={compilingCast}
+                    compilingElapsedSec={compilingElapsedSec}
+                    generatingAssetIds={generatingAssetIds}
+                    onSetAssetGenerating={handleSetAssetGenerating}
                     onSavePalette={async (paletteJson) => {
                       const res = await fetch("/api/studio", {
                         method: "PATCH",
@@ -449,19 +748,21 @@ export function StudioWorkspace({
                         showToast(`Added "${payload.label}"`);
                       }
                     }}
-                    onUpdateAsset={async (id, patch, confirmMeta) => {
+                    onMutateAsset={async (id, payload, confirmMeta) => {
                       await runWithOptionalConfirm(async () => {
                         const res = await fetch("/api/assets", {
                           method: "PATCH",
                           headers: { "Content-Type": "application/json" },
-                          body: JSON.stringify({ id, ...patch }),
+                          body: JSON.stringify({ id, ...payload }),
                         });
                         if (!(await handleApiError(res))) {
                           await refreshStudio(activeProject.id);
-                          if (patch.action === "generate") {
+                          if (payload.action === "generate") {
                             showToast(
                               "Reference sheet saved to Local Media Vault"
                             );
+                          } else if (payload.action === "generate_faces") {
+                            showToast("4 face candidates generated — pick one");
                           }
                         }
                       }, confirmMeta);
@@ -475,18 +776,40 @@ export function StudioWorkspace({
                         await refreshStudio(activeProject.id);
                       }
                     }}
+                    onEditWithCoDirector={(attachment) => {
+                      setAttachedAsset(attachment);
+                      showToast(`Attached "${attachment.label}" to Co-Director`);
+                    }}
+                    onRefresh={async () => {
+                      await refreshStudio(activeProject.id);
+                    }}
                     onAdvanceStage={navigateToStage}
                   />
                 ) : activeStage === 3 ? (
                   <Stage3Clips
                     project={activeProject}
                     episode={activeEpisode}
+                    episodes={snapshot.episodes}
                     assets={snapshot.assets}
                     clips={snapshot.clips}
                     defaultQueueTier={
                       (snapshot.settings.defaultQueueTier as QueueTier) || "vip"
                     }
+                    onSelectEpisode={(epId) => setActiveEpisodeId(epId)}
                     onCreateEpisode={handleCreateEpisode}
+                    onPlanEpisode={async (episodeId) => {
+                      const res = await fetch("/api/episodes/plan", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ episodeId }),
+                      });
+                      if (!(await handleApiError(res))) {
+                        await refreshStudio(activeProject.id);
+                        showToast(
+                          "Episode planned into R2V / CONT / I2V shot cards"
+                        );
+                      }
+                    }}
                     onUpdateEpisodeScript={async (episodeId, scriptMd) => {
                       const res = await fetch("/api/episodes", {
                         method: "PATCH",
@@ -520,8 +843,12 @@ export function StudioWorkspace({
                           await refreshStudio(activeProject.id);
                           if (patch.action === "generate") {
                             showToast(
-                              "Clip rendered + CONT end-frame extracted via FFmpeg"
+                              "480p draft take(s) rendered + CONT end-frame extracted"
                             );
+                          } else if (patch.action === "upscale_1080p") {
+                            showToast("Finished 1080p master clip");
+                          } else if (patch.action === "select_take") {
+                            showToast("Selected winning 480p take");
                           } else if (patch.action === "extract_last_frame") {
                             showToast("Extracted CONT end-frame (.png)");
                           }
@@ -595,7 +922,7 @@ export function StudioWorkspace({
                       const data = (await res.json()) as {
                         roughCutPath: string;
                       };
-                      showToast("Exported rough-cut MP4");
+                      showToast("Exported 1080p Episode MP4");
                       return data.roughCutPath;
                     }}
                   />
@@ -630,6 +957,9 @@ export function StudioWorkspace({
             });
             await refreshStudio(activeProject?.id);
           }}
+          checklistProgress={checklistProgress}
+          attachedAsset={attachedAsset}
+          onClearAttachedAsset={() => setAttachedAsset(null)}
           onQuickPatchInsert={async () => {
             if (!activeProject || !activeEpisode) return;
             await fetch("/api/clips", {
@@ -677,6 +1007,19 @@ export function StudioWorkspace({
           }}
         />
       </div>
+
+      {/* Stage 1 -> Stage 2 Two-Step Transition Modal */}
+      {activeProject && (
+        <TransitionSetupModal
+          open={transitionModalOpen}
+          onClose={() => setTransitionModalOpen(false)}
+          initialAspectRatio={activeProject.defaultAspectRatio as AspectRatio}
+          initialStylePreset={projectMeta.stylePreset || "cinematic_film"}
+          initialScope={projectMeta.buildScope || "ep1"}
+          episodeCount={snapshot.episodes.length}
+          onConfirm={handleConfirmTransitionModal}
+        />
+      )}
 
       {/* Animated Slide-Over Continuity Ledger Drawer */}
       <ContinuityDrawer

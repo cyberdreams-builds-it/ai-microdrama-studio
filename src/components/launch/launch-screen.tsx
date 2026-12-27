@@ -164,9 +164,8 @@ export function LaunchScreen({ initialProjects }: LaunchScreenProps) {
           AI MICRODRAMA STUDIO
         </h1>
 
-        <p className="mt-4 max-w-md text-sm leading-relaxed text-[#94a3b8] text-balance">
-          Transform chapters, novels, and screenplays into serialized vertical
-          episodes with frame-accurate cast, location, and shot continuity.
+        <p className="mt-3.5 max-w-lg text-sm text-[#94a3b8]">
+          Adapt scripts and novels into serialized microdramas with locked cast and frame continuity.
         </p>
 
         {/* Primary Action Card: Frosted Slate-Blue Glass Dropzone */}
