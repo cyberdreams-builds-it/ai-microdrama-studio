@@ -354,7 +354,14 @@ export async function POST(request: NextRequest) {
         messages: [
           {
             role: "user",
-            content: `Perform Engine 1 Step 2 (Literary Adaptation Audit) and Step 3 (Serialized Episode Map) on "${project.title}". Pacing target: ${pacingInstruction} Also return a JSON block fenced in \`\`\`json ... \`\`\` with shape {"episodes":[{"number":1,"title":"...","summary":"..."}],"entities":[{"name":"...","kind":"human|animal|location|prop","description":"...","landmarkLeft":"...","landmarkRight":"...","episodes":[1]}]} followed by your markdown audit:\n\n${manuscript.slice(0, 12000)}`,
+            content: `Perform Engine 1 Step 2 (Literary Adaptation Audit) and Step 3 (Serialized Episode Map) on "${project.title}". Pacing target: ${pacingInstruction}
+
+STRICT OUTPUT RULES:
+1. Output pure structured Studio Markdown with NO conversational sign-offs, greetings, or "Next Step" footers.
+2. Keep table cells concise and avoid raw HTML tags where standard punctuation works.
+3. Distinct Episode Cliffhangers: Every episode in the Serialized Episode Map must end on a unique dramatic beat — never repeat or recycle the same cliffhanger or ending event across consecutive episodes.
+
+Also return a JSON block fenced in \`\`\`json ... \`\`\` with shape {"episodes":[{"number":1,"title":"...","summary":"..."}],"entities":[{"name":"...","kind":"human|animal|location|prop","description":"...","landmarkLeft":"...","landmarkRight":"...","episodes":[1]}]} followed by your markdown audit:\n\n${manuscript.slice(0, 12000)}`,
           },
         ],
         context: {
@@ -411,6 +418,14 @@ export async function POST(request: NextRequest) {
         } else {
           finalAuditMd = aiResponse.reply;
         }
+        // Strip trailing conversational footers before persisting
+        finalAuditMd = finalAuditMd
+          .replace(
+            /\n+(?:---|\*\*\*|___)\s*\n+\s*(?:\*\*|__)?(?:next\s+steps?|would you like|let me know|ready to|shall i|if you(?:'|’)?d like|hope this helps)\b[\s\S]*$/i,
+            ""
+          )
+          .replace(/\n+(?:---|\*\*\*|___)\s*$/, "")
+          .trim();
       }
     } catch {
       // Graceful fallback to deterministic extraction when rate-limited/offline

@@ -7,9 +7,11 @@ import {
   Check,
   FileUp,
   Pause,
+  Pencil,
   Play,
   Sparkles,
 } from "lucide-react";
+import { AuditMarkdownReport } from "@/components/studio/audit-markdown-report";
 import type { ProjectRow } from "@/db/schema";
 import { cn } from "@/lib/utils";
 import {
@@ -72,12 +74,14 @@ export function Stage1Script({
   const [activeTab, setActiveTab] = React.useState<"manuscript" | "audit">(
     "manuscript"
   );
+  const [editingAudit, setEditingAudit] = React.useState(false);
   const [savedNotice, setSavedNotice] = React.useState(false);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
 
   React.useEffect(() => {
     setSourceText(project.sourceText || "");
     setAuditMd(project.auditMd || "");
+    setEditingAudit(false);
   }, [project.id, project.sourceText, project.auditMd]);
 
   React.useEffect(() => {
@@ -87,7 +91,7 @@ export function Stage1Script({
     }
   }, [project.id, projectMeta.pacingTarget, projectMeta.exactEpisodeCount]);
 
-  const hasAudit = Boolean(auditMd.trim()) && !telemetry.running;
+  const hasAudit = (Boolean(auditMd.trim()) || editingAudit) && !telemetry.running;
 
   const wordCount = React.useMemo(() => {
     const trimmed = sourceText.trim();
@@ -122,6 +126,7 @@ export function Stage1Script({
 
   const handleAnalyzeClick = async () => {
     if (!sourceText.trim() || telemetry.running) return;
+    setEditingAudit(false);
     const generated = await onStartAnalyze(sourceText, {
       pacingTarget,
       exactEpisodeCount:
@@ -385,22 +390,67 @@ export function Stage1Script({
                 <span className="text-xs font-medium text-[#94a3b8]">
                   Adaptation Audit &amp; Serialized Episode Map
                 </span>
-                <button
-                  type="button"
-                  onClick={() => void handleAnalyzeClick()}
-                  disabled={telemetry.running}
-                  className="text-xs text-blue-300 hover:text-blue-200"
-                >
-                  Re-run Analysis
-                </button>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (editingAudit) {
+                        await onSaveProject({ auditMd });
+                        setEditingAudit(false);
+                        setSavedNotice(true);
+                        setTimeout(() => setSavedNotice(false), 1600);
+                      } else {
+                        setEditingAudit(true);
+                      }
+                    }}
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
+                      editingAudit
+                        ? "border-emerald-400/40 bg-emerald-500/15 text-[#34d399] hover:bg-emerald-500/25"
+                        : "border-slate-700/60 bg-slate-900/60 text-slate-200 hover:border-blue-400/45 hover:text-white"
+                    )}
+                  >
+                    {editingAudit ? (
+                      <>
+                        <Check className="h-3.5 w-3.5" />
+                        <span>Done</span>
+                      </>
+                    ) : (
+                      <>
+                        <Pencil className="h-3 w-3" />
+                        <span>Edit</span>
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleAnalyzeClick()}
+                    disabled={telemetry.running}
+                    className="text-xs text-blue-300 hover:text-blue-200 disabled:opacity-50"
+                  >
+                    Re-run Analysis
+                  </button>
+                </div>
               </div>
 
-              <textarea
-                value={auditMd}
-                onChange={(e) => setAuditMd(e.target.value)}
-                onBlur={() => void onSaveProject({ auditMd })}
-                className="smooth-scroll min-h-[450px] w-full flex-1 resize-none bg-transparent px-8 py-7 font-mono text-[13px] leading-[1.75] text-[#e2e8f0] focus:outline-none"
-              />
+              {editingAudit ? (
+                <textarea
+                  value={auditMd}
+                  onChange={(e) => setAuditMd(e.target.value)}
+                  onBlur={() => void onSaveProject({ auditMd })}
+                  spellCheck={false}
+                  autoCorrect="off"
+                  data-gramm="false"
+                  data-gramm_editor="false"
+                  data-enable-grammarly="false"
+                  className="smooth-scroll min-h-[450px] w-full flex-1 resize-none bg-transparent px-8 py-7 font-mono text-[13px] leading-[1.75] text-[#e2e8f0] focus:outline-none"
+                />
+              ) : (
+                <div className="smooth-scroll min-h-[450px] flex-1 p-6">
+                  <AuditMarkdownReport markdown={auditMd} />
+                </div>
+              )}
             </div>
 
             <div className="mt-7 flex justify-center">
@@ -410,7 +460,10 @@ export function Stage1Script({
                 whileTap={{ scale: 0.97 }}
                 transition={{ type: "spring", stiffness: 400, damping: 28 }}
                 onClick={async () => {
-                  await onSaveProject({ auditMd });
+                  if (editingAudit) {
+                    await onSaveProject({ auditMd });
+                    setEditingAudit(false);
+                  }
                   onOpenTransitionModal();
                 }}
                 className="inline-flex h-10 items-center gap-2 rounded-full bg-[#e2e8f0] px-7 text-xs font-semibold text-[#050811] shadow-[0_0_26px_rgba(52,211,153,0.2)] transition-colors hover:bg-white"
