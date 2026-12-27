@@ -63,24 +63,40 @@ export async function chatWithCoDirector(params: {
     };
   }
 
-  const response = await fetch(`${baseUrl}/chat/completions`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-      "HTTP-Referer":
-        process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000",
-      "X-Title": "AI Microdrama Studio",
-    },
-    body: JSON.stringify({
-      model: params.model || "openrouter/auto",
-      messages: [
-        { role: "system", content: systemPrompt },
-        ...params.messages.filter((m) => m.role !== "system"),
-      ],
-      temperature: 0.55,
-    }),
-  });
+  const requestedModel = params.model || "z-ai/glm-5.3:free";
+
+  const dispatchChat = async (modelId: string) =>
+    fetch(`${baseUrl}/chat/completions`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+        "HTTP-Referer":
+          process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000",
+        "X-Title": "AI Microdrama Studio",
+      },
+      body: JSON.stringify({
+        model: modelId,
+        messages: [
+          { role: "system", content: systemPrompt },
+          ...params.messages.filter((m) => m.role !== "system"),
+        ],
+        temperature: 0.55,
+      }),
+    });
+
+  let activeModel = requestedModel;
+  let response = await dispatchChat(activeModel);
+
+  // Automatic fallback to OpenRouter Free Router if a specific :free model hits upstream 429 rate limits
+  if (
+    response.status === 429 &&
+    activeModel.endsWith(":free") &&
+    activeModel !== "openrouter/free"
+  ) {
+    activeModel = "openrouter/free";
+    response = await dispatchChat(activeModel);
+  }
 
   if (!response.ok) {
     const errBody = await response.text();
@@ -91,6 +107,7 @@ export async function chatWithCoDirector(params: {
 
   const data = (await response.json()) as {
     choices?: { message?: { content?: string } }[];
+    model?: string;
   };
   const reply =
     data.choices?.[0]?.message?.content?.trim() ||
@@ -98,7 +115,7 @@ export async function chatWithCoDirector(params: {
 
   return {
     reply,
-    model: params.model,
+    model: data.model || activeModel,
     liveApiUsed: true,
   };
 }
