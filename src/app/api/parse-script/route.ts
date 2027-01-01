@@ -1,5 +1,6 @@
 import zlib from "node:zlib";
 import { NextRequest, NextResponse } from "next/server";
+import { extractPdfWithValidation } from "@/lib/narrative/pdf-extract";
 
 const MAX_BYTES = 50 * 1024 * 1024; // 50 MB
 
@@ -66,55 +67,6 @@ function extractDocxText(buf: Buffer): string {
   throw new Error("Could not locate word/document.xml inside DOCX archive.");
 }
 
-function extractBasicPdfText(buf: Buffer): string {
-  // Lightweight text-literal extraction for uncompressed / Flate PDF text streams
-  const raw = buf.toString("latin1");
-  const chunks: string[] = [];
-
-  const streamRegex = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
-  let match: RegExpExecArray | null;
-  while ((match = streamRegex.exec(raw)) !== null) {
-    const bin = Buffer.from(match[1], "latin1");
-    let decoded = "";
-    try {
-      decoded = zlib.inflateSync(bin).toString("latin1");
-    } catch {
-      decoded = match[1];
-    }
-    const strRegex = /\(([^()\\]*(?:\\.[^()\\]*)*)\)\s*Tj/g;
-    let sMatch: RegExpExecArray | null;
-    while ((sMatch = strRegex.exec(decoded)) !== null) {
-      chunks.push(
-        sMatch[1]
-          .replace(/\\n/g, "\n")
-          .replace(/\\\(/g, "(")
-          .replace(/\\\)/g, ")")
-      );
-    }
-    const arrRegex = /\[([\s\S]*?)\]\s*TJ/g;
-    let aMatch: RegExpExecArray | null;
-    while ((aMatch = arrRegex.exec(decoded)) !== null) {
-      const litRegex = /\(([^()\\]*(?:\\.[^()\\]*)*)\)/g;
-      let lMatch: RegExpExecArray | null;
-      const lineParts: string[] = [];
-      while ((lMatch = litRegex.exec(aMatch[1])) !== null) {
-        lineParts.push(
-          lMatch[1]
-            .replace(/\\\(/g, "(")
-            .replace(/\\\)/g, ")")
-        );
-      }
-      if (lineParts.length > 0) chunks.push(lineParts.join(""));
-    }
-  }
-
-  const joined = chunks.join(" ").replace(/\s{2,}/g, " ").trim();
-  return (
-    joined ||
-    "PDF imported. Paste or refine plain manuscript prose here before running Analyze Script."
-  );
-}
-
 export async function POST(request: NextRequest) {
   try {
     const formData = await request.formData();
@@ -143,12 +95,46 @@ export async function POST(request: NextRequest) {
     const buf = Buffer.from(arrayBuffer);
 
     let extractedText = "";
+    let warnings: string[] = [];
+    let pdfMeta: {
+      pageCount: number;
+      emptyPages: number;
+      avgCharsPerPage: number;
+      isLikelyScanned: boolean;
+      extractionQuality: "good" | "partial" | "scanned_or_empty";
+    } | null = null;
+
     if (ext === "fdx") {
       extractedText = parseFdxXml(buf.toString("utf-8"));
     } else if (ext === "docx") {
       extractedText = extractDocxText(buf);
     } else if (ext === "pdf") {
-      extractedText = extractBasicPdfText(buf);
+      const pdfResult = await extractPdfWithValidation(buf);
+      extractedText = pdfResult.text;
+      warnings = pdfResult.warnings;
+      pdfMeta = {
+        pageCount: pdfResult.pageCount,
+        emptyPages: pdfResult.emptyPages,
+        avgCharsPerPage: pdfResult.avgCharsPerPage,
+        isLikelyScanned: pdfResult.isLikelyScanned,
+        extractionQuality: pdfResult.extractionQuality,
+      };
+
+      // Do NOT silently accept scanned/image-only or empty PDFs
+      if (pdfResult.extractionQuality === "scanned_or_empty") {
+        return NextResponse.json(
+          {
+            ok: false,
+            error:
+              pdfResult.warnings[0] ||
+              "PDF contains no selectable text and appears to be scanned/image-only. OCR is not enabled.",
+            isLikelyScanned: true,
+            warnings: pdfResult.warnings,
+            pdfMeta,
+          },
+          { status: 422 }
+        );
+      }
     } else {
       extractedText = buf.toString("utf-8");
     }
@@ -157,6 +143,8 @@ export async function POST(request: NextRequest) {
       ok: true,
       title: baseTitle,
       text: extractedText,
+      warnings,
+      ...(pdfMeta ? { pdfMeta } : {}),
     });
   } catch (err) {
     const message =

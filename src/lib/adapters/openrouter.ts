@@ -2,6 +2,20 @@ import fs from "node:fs";
 import path from "node:path";
 import { isRealApiKey } from "./types";
 
+export {
+  AmbiguousInterruptedRequestError,
+  buildModelReasoningConfig,
+  callOpenRouterStructured,
+  DEFAULT_NARRATIVE_MODEL,
+  detectModelEndpointCapabilities,
+  extractOpenRouterUsage,
+  lookupOpenRouterGenerationCost,
+  NARRATIVE_MODEL_BENCHMARK_POOL,
+  SchemaValidationFailedError,
+  StructuredOutputUnsupportedError,
+  validateOpenRouterUsageRecord,
+} from "@/lib/narrative/openrouter-intelligence";
+
 export interface CoDirectorChatMessage {
   role: "user" | "assistant" | "system";
   content: string;
@@ -37,17 +51,24 @@ export async function chatWithCoDirector(params: {
   model: string;
   messages: CoDirectorChatMessage[];
   context?: CoDirectorProjectContext;
+  systemPromptOverride?: string;
+  temperature?: number;
+  jsonMode?: boolean;
 }): Promise<{
   reply: string;
   model: string;
   liveApiUsed: boolean;
 }> {
-  const engine1Prompt = loadEngine1SystemPrompt();
-  const contextBlock = params.context
-    ? `\n\n---\n## LIVE STUDIO WORKSPACE STATE\n- Project: ${params.context.projectTitle}\n- Current Studio Stage: Stage ${params.context.activeStage} of 4\n- Active Aspect Ratio: ${params.context.aspectRatio}\n- Active Video Model: ${params.context.videoModel} (${params.context.queueTier.toUpperCase()} queue)\n- Active Image Model: ${params.context.imageModel}\n- Current Episode: ${params.context.episodeTitle ?? "Unassigned"}\n- Cast & Props: ${(params.context.castLabels ?? []).join(", ") || "None locked yet"}\n- Asymmetric Locations: ${(params.context.locationLandmarks ?? []).join(" | ") || "None locked yet"}\n- Spend Guard: ${params.context.spendSummary ?? "$0.00 / $5.00"}\n`
-    : "";
+  const systemPrompt =
+    params.systemPromptOverride ??
+    (() => {
+      const engine1Prompt = loadEngine1SystemPrompt();
+      const contextBlock = params.context
+        ? `\n\n---\n## LIVE STUDIO WORKSPACE STATE\n- Project: ${params.context.projectTitle}\n- Current Studio Stage: Stage ${params.context.activeStage} of 4\n- Active Aspect Ratio: ${params.context.aspectRatio}\n- Active Video Model: ${params.context.videoModel} (${params.context.queueTier.toUpperCase()} queue)\n- Active Image Model: ${params.context.imageModel}\n- Current Episode: ${params.context.episodeTitle ?? "Unassigned"}\n- Cast & Props: ${(params.context.castLabels ?? []).join(", ") || "None locked yet"}\n- Asymmetric Locations: ${(params.context.locationLandmarks ?? []).join(" | ") || "None locked yet"}\n- Spend Guard: ${params.context.spendSummary ?? "$0.00 / $5.00"}\n`
+        : "";
+      return `${engine1Prompt}${contextBlock}`;
+    })();
 
-  const systemPrompt = `${engine1Prompt}${contextBlock}`;
   const apiKey = process.env.OPENROUTER_API_KEY;
   const baseUrl =
     process.env.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1";
@@ -64,9 +85,21 @@ export async function chatWithCoDirector(params: {
   }
 
   const requestedModel = params.model || "z-ai/glm-5.3:free";
+  const temperature = params.temperature ?? (params.jsonMode ? 0.15 : 0.55);
 
-  const dispatchChat = async (modelId: string) =>
-    fetch(`${baseUrl}/chat/completions`, {
+  const dispatchChat = async (modelId: string, useJsonFormat: boolean) => {
+    const payload: Record<string, unknown> = {
+      model: modelId,
+      messages: [
+        { role: "system", content: systemPrompt },
+        ...params.messages.filter((m) => m.role !== "system"),
+      ],
+      temperature,
+    };
+    if (useJsonFormat) {
+      payload.response_format = { type: "json_object" };
+    }
+    return fetch(`${baseUrl}/chat/completions`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${apiKey}`,
@@ -75,18 +108,22 @@ export async function chatWithCoDirector(params: {
           process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000",
         "X-Title": "AI Microdrama Studio",
       },
-      body: JSON.stringify({
-        model: modelId,
-        messages: [
-          { role: "system", content: systemPrompt },
-          ...params.messages.filter((m) => m.role !== "system"),
-        ],
-        temperature: 0.55,
-      }),
+      body: JSON.stringify(payload),
     });
+  };
 
   let activeModel = requestedModel;
-  let response = await dispatchChat(activeModel);
+  let useJsonFormat = Boolean(params.jsonMode);
+  let response = await dispatchChat(activeModel, useJsonFormat);
+
+  // If a specific model rejects response_format: json_object (400/422), retry cleanly without it
+  if (
+    useJsonFormat &&
+    (response.status === 400 || response.status === 422)
+  ) {
+    useJsonFormat = false;
+    response = await dispatchChat(activeModel, false);
+  }
 
   // Automatic fallback to OpenRouter Free Router if a specific :free model hits upstream 429 rate limits
   if (
@@ -95,7 +132,7 @@ export async function chatWithCoDirector(params: {
     activeModel !== "openrouter/free"
   ) {
     activeModel = "openrouter/free";
-    response = await dispatchChat(activeModel);
+    response = await dispatchChat(activeModel, useJsonFormat);
   }
 
   if (!response.ok) {

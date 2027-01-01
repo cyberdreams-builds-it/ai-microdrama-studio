@@ -8,11 +8,15 @@ import { SCHEMA_DDL, seedInitialData } from "./seed";
 const DATA_DIR = path.join(process.cwd(), "data");
 export const DB_FILE_PATH = path.join(DATA_DIR, "studio.db");
 
+const SCHEMA_MIGRATION_VERSION = 8;
+
 declare global {
   // eslint-disable-next-line no-var
   var __dramaStudioSqlite: Database.Database | undefined;
   // eslint-disable-next-line no-var
   var __dramaStudioDb: BetterSQLite3Database<typeof schema> | undefined;
+  // eslint-disable-next-line no-var
+  var __dramaStudioSchemaVersion: number | undefined;
 }
 
 export function getSqliteClient(): Database.Database {
@@ -24,13 +28,20 @@ export function getSqliteClient(): Database.Database {
     sqlite.exec(SCHEMA_DDL);
     seedInitialData(sqlite);
     global.__dramaStudioSqlite = sqlite;
+    global.__dramaStudioSchemaVersion = SCHEMA_MIGRATION_VERSION;
+  } else if (global.__dramaStudioSchemaVersion !== SCHEMA_MIGRATION_VERSION) {
+    global.__dramaStudioSqlite.exec(SCHEMA_DDL);
+    seedInitialData(global.__dramaStudioSqlite);
+    global.__dramaStudioSchemaVersion = SCHEMA_MIGRATION_VERSION;
   }
   return global.__dramaStudioSqlite;
 }
 
 export function getDb(): BetterSQLite3Database<typeof schema> {
-  if (!global.__dramaStudioDb) {
-    const sqlite = getSqliteClient();
+  const needsMigration =
+    global.__dramaStudioSchemaVersion !== SCHEMA_MIGRATION_VERSION;
+  const sqlite = getSqliteClient();
+  if (!global.__dramaStudioDb || needsMigration) {
     global.__dramaStudioDb = drizzle(sqlite, { schema });
   }
   return global.__dramaStudioDb;

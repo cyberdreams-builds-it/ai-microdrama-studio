@@ -1,4 +1,8 @@
-import type { QueueTier } from "@/lib/adapters/types";
+import type {
+  OpenRouterVideoModelId,
+  QueueTier,
+  VideoResolution,
+} from "@/lib/adapters/types";
 
 export interface OpenRouterModelOption {
   id: string;
@@ -64,6 +68,15 @@ export const DEFAULT_OPENROUTER_MODELS: OpenRouterModelOption[] = [
   },
 ];
 
+const OPENROUTER_STATIC_VIDEO_RATES: Record<
+  OpenRouterVideoModelId,
+  Record<VideoResolution, number>
+> = {
+  "meta/muse-video-2": { "480p": 0.08, "720p": 0.08, "1080p": 0.08 },
+  "alibaba/happywan": { "480p": 0.05, "720p": 0.1, "1080p": 0.2 },
+  "alibaba/wan-3.0": { "480p": 0.03, "720p": 0.06, "1080p": 0.12 },
+};
+
 const VIDEO_RATE_PER_SEC_USD: Record<
   string,
   { vip: number; standard: number; priority: number }
@@ -106,7 +119,35 @@ export function estimateVideoCostUsd(params: {
   durationSec: number;
   resolution?: "480p" | "720p" | "1080p" | "4k";
   referenceVideoSec?: number;
-}): { costUsd: number; warning?: string } {
+  liveOpenRouterRates?: Partial<
+    Record<OpenRouterVideoModelId, Record<VideoResolution, number>>
+  >;
+}): { costUsd: number; ratePerSecUsd: number; warning?: string } {
+  if (
+    params.model === "meta/muse-video-2" ||
+    params.model === "alibaba/happywan" ||
+    params.model === "alibaba/wan-3.0"
+  ) {
+    const resKey: VideoResolution =
+      params.model === "meta/muse-video-2"
+        ? "720p"
+        : params.resolution === "480p" || params.resolution === "1080p"
+          ? params.resolution
+          : "720p";
+    const rateMap =
+      params.liveOpenRouterRates?.[params.model] ??
+      OPENROUTER_STATIC_VIDEO_RATES[params.model];
+    const ratePerSec = rateMap[resKey] ?? rateMap["720p"];
+    const minDur = params.model === "meta/muse-video-2" ? 4 : 2;
+    const maxDur = params.model === "alibaba/happywan" ? 45 : 30;
+    const clampedSec = Math.min(
+      maxDur,
+      Math.max(minDur, Math.round(params.durationSec || 10))
+    );
+    const costUsd = Number((clampedSec * ratePerSec).toFixed(4));
+    return { costUsd, ratePerSecUsd: ratePerSec };
+  }
+
   const rates = VIDEO_RATE_PER_SEC_USD[params.model] ?? {
     vip: 0.025,
     standard: 0.05,
@@ -124,6 +165,7 @@ export function estimateVideoCostUsd(params: {
 
   const billableSec =
     Math.max(1, params.durationSec) + Math.max(0, params.referenceVideoSec ?? 0);
+  const effectiveRate = Number((basePerSec * resMultiplier).toFixed(4));
   const costUsd = Number((billableSec * basePerSec * resMultiplier).toFixed(4));
 
   const warning =
@@ -131,7 +173,7 @@ export function estimateVideoCostUsd(params: {
       ? `Reference-video billing active: charging ${params.referenceVideoSec}s input + ${params.durationSec}s output (${billableSec}s total).`
       : undefined;
 
-  return { costUsd, warning };
+  return { costUsd, ratePerSecUsd: effectiveRate, warning };
 }
 
 export function estimateImageCostUsd(model: string): number {
