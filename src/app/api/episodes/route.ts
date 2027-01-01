@@ -2,7 +2,8 @@ import crypto from "node:crypto";
 import { eq } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
-import { audioTracks, clips, episodes, projects } from "@/db/schema";
+import { audioTracks, clips, clipTakes, episodes, projects } from "@/db/schema";
+import { mergeContinuityLedgerPreservingScreenplayRef } from "@/lib/narrative/screenplay-ref";
 import { parseProjectMeta } from "@/types/studio";
 
 function renumberProjectEpisodes(projectId: string) {
@@ -104,8 +105,14 @@ export async function PATCH(request: NextRequest) {
   try {
     const body = (await request.json()) as {
       id: string;
-      action?: "split" | "merge_next";
+      action?: "split" | "merge_next" | "clear_clips";
       title?: string;
+      synopsis?: string;
+      planStatus?: "not_planned" | "splitting" | "writing_prompts" | "planned";
+      targetClipDurationSec?: number;
+      estimatedRuntimeSec?: number | null;
+      pacingBasis?: "content_driven" | "manual_override";
+      clipSizingMode?: "beat_sized" | "max_10s" | "max_15s";
       scriptMd?: string;
       continuityLedgerJson?: string;
     };
@@ -248,11 +255,52 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ ok: true, episode: updated });
     }
 
+    if (body.action === "clear_clips") {
+      const epClips = db
+        .select()
+        .from(clips)
+        .where(eq(clips.episodeId, current.id))
+        .all();
+      for (const c of epClips) {
+        db.delete(clipTakes).where(eq(clipTakes.clipId, c.id)).run();
+      }
+      db.delete(clips).where(eq(clips.episodeId, current.id)).run();
+      db.update(episodes)
+        .set({ planStatus: "not_planned" })
+        .where(eq(episodes.id, current.id))
+        .run();
+
+      const updated = db
+        .select()
+        .from(episodes)
+        .where(eq(episodes.id, current.id))
+        .get();
+      return NextResponse.json({ ok: true, episode: updated });
+    }
+
     const updateFields: Record<string, unknown> = {};
     if (body.title !== undefined) updateFields.title = body.title;
+    if (body.synopsis !== undefined) updateFields.synopsis = body.synopsis;
+    if (body.planStatus !== undefined) updateFields.planStatus = body.planStatus;
+    if (body.targetClipDurationSec !== undefined) {
+      updateFields.targetClipDurationSec = body.targetClipDurationSec;
+    }
+    if (body.estimatedRuntimeSec !== undefined) {
+      updateFields.estimatedRuntimeSec = body.estimatedRuntimeSec;
+    }
+    if (body.pacingBasis !== undefined) {
+      updateFields.pacingBasis = body.pacingBasis;
+    }
+    if (body.clipSizingMode !== undefined) {
+      updateFields.clipSizingMode = body.clipSizingMode;
+    }
     if (body.scriptMd !== undefined) updateFields.scriptMd = body.scriptMd;
     if (body.continuityLedgerJson !== undefined) {
-      updateFields.continuityLedgerJson = body.continuityLedgerJson;
+      updateFields.continuityLedgerJson =
+        mergeContinuityLedgerPreservingScreenplayRef(
+          current.continuityLedgerJson,
+          body.continuityLedgerJson
+        );
     }
 
     if (Object.keys(updateFields).length > 0) {

@@ -15,7 +15,55 @@ export type QueueTier = "vip" | "standard" | "priority";
 
 export type RouterMode = "R2V" | "CONT" | "I2V" | "INSERT";
 
+export type VideoProviderId = "openrouter" | "tein";
+
+export type OpenRouterVideoModelId =
+  | "meta/muse-video-2"
+  | "alibaba/happywan"
+  | "alibaba/wan-3.0";
+
+export type VideoResolution = "480p" | "720p" | "1080p";
+
+export const OPENROUTER_VIDEO_MODELS: {
+  id: OpenRouterVideoModelId;
+  label: string;
+  shortLabel: string;
+  resolutions: VideoResolution[];
+  refLimit: number;
+  specsText: string;
+  rateBadge: string;
+}[] = [
+  {
+    id: "meta/muse-video-2",
+    label: "Meta: Muse Video 2",
+    shortLabel: "Muse Video 2",
+    resolutions: ["720p"],
+    refLimit: 20,
+    specsText: "720p · Native audio · Up to 20 refs",
+    rateBadge: "$0.08/sec",
+  },
+  {
+    id: "alibaba/happywan",
+    label: "Alibaba: HappyWan",
+    shortLabel: "HappyWan",
+    resolutions: ["480p", "720p", "1080p"],
+    refLimit: 50,
+    specsText: "480p / 720p / 1080p · Up to 50 refs + First/Last Frame",
+    rateBadge: "from $0.05/sec",
+  },
+  {
+    id: "alibaba/wan-3.0",
+    label: "Alibaba: Wan 3.0",
+    shortLabel: "Wan 3.0",
+    resolutions: ["480p", "720p", "1080p"],
+    refLimit: 4,
+    specsText: "480p / 720p / 1080p · Fast budget T2V/I2V/R2V",
+    rateBadge: "from $0.03/sec",
+  },
+];
+
 export type VideoModelId =
+  | OpenRouterVideoModelId
   | "seedance_2_5"
   | "magi_2"
   | "happywan"

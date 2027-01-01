@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { eq } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
-import { assets, clips, episodes, jobs, projects } from "@/db/schema";
+import { assets, clips, clipTakes, episodes, jobs, projects } from "@/db/schema";
 import { dispatchHiggsfieldVideo } from "@/lib/adapters/higgsfield";
 import { dispatchKieVideoFallback } from "@/lib/adapters/kie";
 import { dispatchTeinVideo } from "@/lib/adapters/tein";
@@ -15,15 +15,46 @@ import { extractLastFrame } from "@/lib/media/ffmpeg";
 import {
   enforceSpendGuard,
   estimateVideoCostUsd,
+  getStudioSettings,
   SpendGuardError,
 } from "@/lib/spend-guard";
+import {
+  isOpenRouterVideoModelId,
+  sanitizeOpenRouterResolution,
+} from "@/lib/openrouter-video-models";
+import { ensureMandatoryAudioDirective } from "@/lib/prompts/stage-3-planning";
 import { type ClipDraftTake, parseProjectMeta } from "@/types/studio";
+
+function renumberEpisodeClips(episodeId: string) {
+  const ep = db.select().from(episodes).where(eq(episodes.id, episodeId)).get();
+  const epNum = ep?.episodeNumber ?? 1;
+  const rows = db
+    .select()
+    .from(clips)
+    .where(eq(clips.episodeId, episodeId))
+    .all()
+    .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
+
+  rows.forEach((row, idx) => {
+    const code = `${epNum}.${idx + 1}`;
+    db.update(clips)
+      .set({ sortOrder: idx, clipNumber: code, sceneCode: code })
+      .where(eq(clips.id, row.id))
+      .run();
+  });
+}
 
 export async function POST(request: NextRequest) {
   try {
     const body = (await request.json()) as {
       episodeId: string;
       sceneCode?: string;
+      title?: string;
+      storyBeat?: string;
+      scriptDirection?: string;
+      dialogueLines?: string;
+      locationAssetId?: string | null;
+      continuityMode?: "r2v" | "last_frame_continuation" | "i2v_start_frame";
       routerMode?: string;
       provider?: string;
       videoModel?: string;
@@ -43,34 +74,84 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const ep = db
+      .select()
+      .from(episodes)
+      .where(eq(episodes.id, body.episodeId))
+      .get();
+    const existingClips = db
+      .select()
+      .from(clips)
+      .where(eq(clips.episodeId, body.episodeId))
+      .all();
+
+    const nextSortOrder = existingClips.length;
+    const clipNumber =
+      body.sceneCode?.trim() || `${ep?.episodeNumber ?? 1}.${nextSortOrder + 1}`;
+
+    const settings = getStudioSettings();
+    const defaultProvider =
+      settings.videoProvider === "tein" ? "tein" : "openrouter";
+    const resolvedProvider = body.provider || defaultProvider;
     const id = `clip_${crypto.randomUUID().slice(0, 8)}`;
-    const videoModel = body.videoModel || "seedance_2_5";
+    const videoModel =
+      body.videoModel ||
+      (resolvedProvider === "openrouter"
+        ? settings.openrouterVideoModel || "meta/muse-video-2"
+        : "seedance_2_5");
+    const resolution =
+      resolvedProvider === "openrouter" && isOpenRouterVideoModelId(videoModel)
+        ? sanitizeOpenRouterResolution(
+            videoModel,
+            settings.defaultVideoResolution
+          )
+        : "720p";
     const queueTier: QueueTier = body.queueTier || "vip";
     const durationSec = body.durationSec ?? 10;
     const { costUsd } = estimateVideoCostUsd({
       model: videoModel,
       queueTier,
       durationSec,
-      resolution: "480p",
+      resolution,
     });
+
+    const continuityMode = body.continuityMode || "r2v";
+    const routerMode =
+      body.routerMode ||
+      (continuityMode === "last_frame_continuation"
+        ? "CONT"
+        : continuityMode === "i2v_start_frame"
+          ? "I2V"
+          : "R2V");
 
     db.insert(clips)
       .values({
         id,
         episodeId: body.episodeId,
-        sceneCode: body.sceneCode?.trim() || "new",
-        routerMode: body.routerMode || "R2V",
-        provider: body.provider || "tein",
+        sceneCode: clipNumber,
+        clipNumber,
+        title: body.title?.trim() || `Shot ${clipNumber}`,
+        storyBeat: body.storyBeat || "",
+        scriptDirection: body.scriptDirection || "",
+        dialogueLines: body.dialogueLines || "",
+        locationAssetId: body.locationAssetId ?? null,
+        routerMode,
+        continuityMode,
+        provider: resolvedProvider,
         videoModel,
+        resolution,
         queueTier,
         aspectRatio: body.aspectRatio || "9:16",
         durationSec,
+        sortOrder: nextSortOrder,
         worldSideLock: body.worldSideLock || "",
         attachmentAssetIdsJson: JSON.stringify(body.attachmentAssetIds ?? []),
+        inactiveAssetIdsJson: JSON.stringify([]),
         startFramePath: body.startFramePath || null,
-        compiledPrompt:
+        compiledPrompt: ensureMandatoryAudioDirective(
           body.compiledPrompt ||
-          "SCENE CONTEXT & ACTIVE REFERENCES: Describe scene geography, locked world-side landmarks, micro-acting beat, dialogue, and camera FOV...",
+            "Describe concrete camera framing, motion, character blocking anchored to left/right landmarks, natural diegetic sound, and spoken dialogue calibrated to clip duration."
+        ),
         status: "draft",
         localVideoPath: null,
         lastFramePath: null,
@@ -78,6 +159,13 @@ export async function POST(request: NextRequest) {
         actualCostUsd: 0,
       })
       .run();
+
+    if (ep && ep.planStatus === "not_planned") {
+      db.update(episodes)
+        .set({ planStatus: "planned" })
+        .where(eq(episodes.id, ep.id))
+        .run();
+    }
 
     const created = db.select().from(clips).where(eq(clips.id, id)).get();
     return NextResponse.json({ ok: true, clip: created });
@@ -96,22 +184,37 @@ export async function PATCH(request: NextRequest) {
         | "generate"
         | "upscale_1080p"
         | "select_take"
-        | "extract_last_frame";
+        | "extract_last_frame"
+        | "split_clip"
+        | "merge_next"
+        | "clear_takes";
       draftCount?: number;
       takeId?: string;
       resolution?: "480p" | "720p" | "1080p" | "4k";
       sceneCode?: string;
+      clipNumber?: string;
+      title?: string;
+      storyBeat?: string;
+      scriptDirection?: string;
+      dialogueLines?: string;
+      locationAssetId?: string | null;
+      continuityMode?: "r2v" | "last_frame_continuation" | "i2v_start_frame";
       routerMode?: string;
       provider?: string;
       videoModel?: string;
       queueTier?: QueueTier;
       aspectRatio?: AspectRatio;
       durationSec?: number;
+      sortOrder?: number;
       worldSideLock?: string;
       attachmentAssetIdsJson?: string;
-      startFramePath?: string;
+      inactiveAssetIdsJson?: string;
+      startFramePath?: string | null;
+      localVideoPath?: string | null;
+      lastFramePath?: string | null;
       compiledPrompt?: string;
       status?: string;
+      errorMessage?: string | null;
     };
 
     if (!body.id) {
@@ -131,17 +234,30 @@ export async function PATCH(request: NextRequest) {
     const updateFields: Record<string, unknown> = {};
     for (const key of [
       "sceneCode",
+      "clipNumber",
+      "title",
+      "storyBeat",
+      "scriptDirection",
+      "dialogueLines",
+      "locationAssetId",
+      "continuityMode",
       "routerMode",
       "provider",
       "videoModel",
+      "resolution",
       "queueTier",
       "aspectRatio",
       "durationSec",
+      "sortOrder",
       "worldSideLock",
       "attachmentAssetIdsJson",
+      "inactiveAssetIdsJson",
       "startFramePath",
+      "localVideoPath",
+      "lastFramePath",
       "compiledPrompt",
       "status",
+      "errorMessage",
     ] as const) {
       if (body[key] !== undefined) {
         updateFields[key] = body[key];
@@ -149,15 +265,36 @@ export async function PATCH(request: NextRequest) {
     }
 
     if (
+      typeof updateFields.videoModel === "string" &&
+      updateFields.videoModel === "meta/muse-video-2"
+    ) {
+      updateFields.resolution = "720p";
+    }
+
+    if (body.continuityMode && !body.routerMode) {
+      updateFields.routerMode =
+        body.continuityMode === "last_frame_continuation"
+          ? "CONT"
+          : body.continuityMode === "i2v_start_frame"
+            ? "I2V"
+            : "R2V";
+    }
+
+    if (
       body.videoModel !== undefined ||
+      body.resolution !== undefined ||
       body.queueTier !== undefined ||
       body.durationSec !== undefined
     ) {
+      const nextModel = (updateFields.videoModel as string) ?? existing.videoModel;
+      const nextRes = ((updateFields.resolution as string) ??
+        existing.resolution ??
+        "720p") as "480p" | "720p" | "1080p" | "4k";
       const { costUsd } = estimateVideoCostUsd({
-        model: body.videoModel ?? existing.videoModel,
+        model: nextModel,
         queueTier: (body.queueTier ?? existing.queueTier) as QueueTier,
         durationSec: body.durationSec ?? existing.durationSec,
-        resolution: "480p",
+        resolution: nextRes,
       });
       updateFields.estimatedCostUsd = costUsd;
     }
@@ -197,20 +334,38 @@ export async function PATCH(request: NextRequest) {
     };
 
     if (body.action === "select_take" && body.takeId) {
-      const chosen = (clipMeta.takes ?? []).find((t) => t.id === body.takeId);
-      if (chosen) {
-        saveClipMeta({
-          ...clipMeta,
-          winningTakeId: chosen.id,
-        });
+      const sqlTake = db
+        .select()
+        .from(clipTakes)
+        .where(eq(clipTakes.id, body.takeId))
+        .get();
+      if (sqlTake) {
         db.update(clips)
           .set({
-            localVideoPath: chosen.path,
-            lastFramePath: chosen.lastFramePath ?? existing.lastFramePath,
+            localVideoPath: sqlTake.videoPath,
+            lastFramePath: sqlTake.lastFramePath ?? existing.lastFramePath,
             status: "passed",
           })
           .where(eq(clips.id, existing.id))
           .run();
+      } else {
+        const chosen = (clipMeta.takes ?? []).find(
+          (t) => t.id === body.takeId
+        );
+        if (chosen) {
+          saveClipMeta({
+            ...clipMeta,
+            winningTakeId: chosen.id,
+          });
+          db.update(clips)
+            .set({
+              localVideoPath: chosen.path,
+              lastFramePath: chosen.lastFramePath ?? existing.lastFramePath,
+              status: "passed",
+            })
+            .where(eq(clips.id, existing.id))
+            .run();
+        }
       }
       const updated = db
         .select()
@@ -218,6 +373,147 @@ export async function PATCH(request: NextRequest) {
         .where(eq(clips.id, existing.id))
         .get();
       return NextResponse.json({ ok: true, clip: updated });
+    }
+
+    if (body.action === "split_clip") {
+      const siblings = db
+        .select()
+        .from(clips)
+        .where(eq(clips.episodeId, existing.episodeId))
+        .all()
+        .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
+      const idx = siblings.findIndex((c) => c.id === existing.id);
+      const nextDur = existing.durationSec >= 14 ? 10 : 5;
+
+      for (let i = siblings.length - 1; i > idx; i--) {
+        db.update(clips)
+          .set({ sortOrder: (siblings[i].sortOrder ?? i) + 1 })
+          .where(eq(clips.id, siblings[i].id))
+          .run();
+      }
+
+      const newId = `clip_${crypto.randomUUID().slice(0, 8)}`;
+      const baseTitle = (existing.title || `Clip ${existing.sceneCode}`).replace(
+        /\s*\(Part \d+\)$/i,
+        ""
+      );
+
+      db.update(clips)
+        .set({ title: `${baseTitle} (Part 1)`, durationSec: nextDur })
+        .where(eq(clips.id, existing.id))
+        .run();
+
+      db.insert(clips)
+        .values({
+          id: newId,
+          episodeId: existing.episodeId,
+          sceneCode: "temp",
+          clipNumber: "temp",
+          title: `${baseTitle} (Part 2)`,
+          storyBeat: existing.storyBeat || "",
+          scriptDirection: existing.scriptDirection || "",
+          dialogueLines: "",
+          locationAssetId: existing.locationAssetId,
+          routerMode: "CONT",
+          continuityMode: "last_frame_continuation",
+          provider: existing.provider,
+          videoModel: existing.videoModel,
+          resolution: existing.resolution ?? "720p",
+          queueTier: existing.queueTier,
+          aspectRatio: existing.aspectRatio,
+          durationSec: nextDur,
+          sortOrder: (existing.sortOrder ?? idx) + 1,
+          worldSideLock: existing.worldSideLock,
+          attachmentAssetIdsJson: existing.attachmentAssetIdsJson,
+          inactiveAssetIdsJson: existing.inactiveAssetIdsJson,
+          startFramePath: null,
+          compiledPrompt: existing.compiledPrompt,
+          status: "draft",
+          localVideoPath: null,
+          lastFramePath: null,
+          estimatedCostUsd: existing.estimatedCostUsd,
+          actualCostUsd: 0,
+        })
+        .run();
+
+      renumberEpisodeClips(existing.episodeId);
+      return NextResponse.json({ ok: true, newClipId: newId });
+    }
+
+    if (body.action === "merge_next") {
+      const siblings = db
+        .select()
+        .from(clips)
+        .where(eq(clips.episodeId, existing.episodeId))
+        .all()
+        .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
+      const idx = siblings.findIndex((c) => c.id === existing.id);
+      const nextClip = idx >= 0 ? siblings[idx + 1] : null;
+      if (!nextClip) {
+        return NextResponse.json(
+          { error: "No next clip to merge with." },
+          { status: 400 }
+        );
+      }
+
+      const combinedBeat = [existing.storyBeat, nextClip.storyBeat]
+        .filter(Boolean)
+        .join(" ");
+      const combinedScriptDir = [
+        existing.scriptDirection,
+        nextClip.scriptDirection,
+      ]
+        .filter(Boolean)
+        .join(" ");
+      const combinedDialogue = [existing.dialogueLines, nextClip.dialogueLines]
+        .filter(Boolean)
+        .join("\n");
+      const combinedPrompt = ensureMandatoryAudioDirective(
+        [
+          existing.compiledPrompt,
+          nextClip.compiledPrompt.replace(
+            /^STRICT RULE:[^\n]*\n*/i,
+            ""
+          ),
+        ]
+          .filter(Boolean)
+          .join("\n\n")
+      );
+
+      db.update(clips)
+        .set({
+          title: (existing.title || "Merged Shot").replace(
+            /\s*\(Part \d+\)$/i,
+            ""
+          ),
+          durationSec: Math.min(15, (existing.durationSec || 10) + 5),
+          storyBeat: combinedBeat,
+          scriptDirection: combinedScriptDir,
+          dialogueLines: combinedDialogue,
+          compiledPrompt: combinedPrompt,
+        })
+        .where(eq(clips.id, existing.id))
+        .run();
+
+      db.delete(clipTakes).where(eq(clipTakes.clipId, nextClip.id)).run();
+      db.delete(clips).where(eq(clips.id, nextClip.id)).run();
+      renumberEpisodeClips(existing.episodeId);
+
+      return NextResponse.json({ ok: true });
+    }
+
+    if (body.action === "clear_takes") {
+      db.delete(clipTakes).where(eq(clipTakes.clipId, existing.id)).run();
+      db.update(clips)
+        .set({
+          localVideoPath: null,
+          lastFramePath: null,
+          errorMessage: null,
+          status: "draft",
+        })
+        .where(eq(clips.id, existing.id))
+        .run();
+      return NextResponse.json({ ok: true });
     }
 
     if (body.action === "extract_last_frame") {
@@ -461,6 +757,11 @@ export async function DELETE(request: NextRequest) {
   if (!id) {
     return NextResponse.json({ error: "Missing clip id" }, { status: 400 });
   }
+  const existing = db.select().from(clips).where(eq(clips.id, id)).get();
+  db.delete(clipTakes).where(eq(clipTakes.clipId, id)).run();
   db.delete(clips).where(eq(clips.id, id)).run();
+  if (existing) {
+    renumberEpisodeClips(existing.episodeId);
+  }
   return NextResponse.json({ ok: true });
 }
