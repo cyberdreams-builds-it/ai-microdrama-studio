@@ -72,10 +72,9 @@ export function Stage4Edit({
   onExportRoughCut,
 }: Stage4EditProps) {
   const [newTrackType, setNewTrackType] = React.useState<
-    "score" | "sfx" | "room_tone"
-  >("score");
+    "sfx" | "room_tone"
+  >("room_tone");
   const [crossfadeEnabled, setCrossfadeEnabled] = React.useState(true);
-  const [masterDuckingDb, setMasterDuckingDb] = React.useState(-20);
   const [exporting, setExporting] = React.useState(false);
   const [roughCutPath, setRoughCutPath] = React.useState<string | null>(null);
   const [exportError, setExportError] = React.useState<string | null>(null);
@@ -101,24 +100,20 @@ export function Stage4Edit({
 
   const handleAddAudio = async () => {
     const defaultPrompt =
-      newTrackType === "score"
-        ? `Multi-act instrumental microdrama score (${totalRuntimeSec}s), leaving clean vocal midrange pocket, hard cliffhanger cutoff at ${formatDuration(Math.max(1, totalRuntimeSec - 1))}.`
-        : newTrackType === "room_tone"
-          ? "Seamless diegetic scene room tone bed, quiet atmospheric air, zero voices."
-          : "Crisp close-mic diegetic Foley cue.";
+      newTrackType === "room_tone"
+        ? "Seamless diegetic scene room tone bed, quiet atmospheric air, zero voices, zero music."
+        : "Crisp close-mic diegetic Foley SFX cue, zero music.";
 
     await onCreateAudioTrack({
       episodeId: episode.id,
       trackType: newTrackType,
       title:
-        newTrackType === "score"
-          ? `Ep ${episode.episodeNumber} Score`
-          : newTrackType === "room_tone"
-            ? "Scene Room Tone"
-            : "Diegetic Foley Cue",
+        newTrackType === "room_tone"
+          ? "Scene Room Tone"
+          : "Diegetic Foley Cue",
       prompt: defaultPrompt,
       durationSec: newTrackType === "sfx" ? 5 : Math.max(30, totalRuntimeSec),
-      duckingDb: newTrackType === "sfx" ? -6 : masterDuckingDb,
+      duckingDb: 0,
     });
   };
 
@@ -126,7 +121,7 @@ export function Stage4Edit({
     setExporting(true);
     setExportError(null);
     try {
-      const path = await onExportRoughCut(episode.id, masterDuckingDb);
+      const path = await onExportRoughCut(episode.id, 0);
       if (path) setRoughCutPath(path);
     } catch (err) {
       setExportError(
@@ -162,24 +157,6 @@ export function Stage4Edit({
               onCheckedChange={setCrossfadeEnabled}
             />
             <span className="text-[#cbd5e1]">4-frame CONT crossfade</span>
-          </div>
-
-          {/* Dialogue Ducking Control */}
-          <div className="flex items-center gap-2.5 rounded-xl border border-[rgba(148,179,224,0.16)] bg-[#0b1120] px-3 py-1.5">
-            <Volume2 className="h-3.5 w-3.5 text-blue-400" />
-            <span className="text-xs text-[#94a3b8]">Ducking</span>
-            <div className="w-20">
-              <Slider
-                min={-30}
-                max={0}
-                step={1}
-                value={[masterDuckingDb]}
-                onValueChange={(vals) => setMasterDuckingDb(vals[0] ?? -20)}
-              />
-            </div>
-            <span className="w-11 text-right font-mono text-xs font-medium tabular-nums text-[#f1f5f9]">
-              {masterDuckingDb} dB
-            </span>
           </div>
 
           <Button
@@ -334,34 +311,31 @@ export function Stage4Edit({
         )}
       </div>
 
-      {/* Music & SFX (Kie.ai) Panel */}
+      {/* Diegetic SFX & Room Tone (Kie.ai) Panel — Score & Music Ducking removed from primary workflow */}
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="flex items-center gap-2 text-sm font-semibold text-[#f1f5f9]">
               <AudioLines className="h-4 w-4 text-blue-400" />
-              Music &amp; SFX (Kie.ai)
+              Diegetic SFX &amp; Room Tone (Kie.ai)
             </h2>
             <p className="text-xs text-[#94a3b8]">
-              Generate multi-act scores ($0.06), room tone ($0.02), and Foley
-              SFX ($0.02) ducked under dialogue.
+              Generate seamless room tone ($0.02) and Foley SFX ($0.02). No
+              background music score or ducking in primary assembly.
             </p>
           </div>
 
           <div className="flex items-center gap-2">
             <Select
               value={newTrackType}
-              onValueChange={(v) =>
-                setNewTrackType(v as "score" | "sfx" | "room_tone")
-              }
+              onValueChange={(v) => setNewTrackType(v as "sfx" | "room_tone")}
             >
               <SelectTrigger className="h-8 w-[162px] text-xs">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 <SelectGroup>
-                  <SelectLabel>Kie.ai Audio Cue</SelectLabel>
-                  <SelectItem value="score">Episode Score ($0.06)</SelectItem>
+                  <SelectLabel>Diegetic Audio Cue</SelectLabel>
                   <SelectItem value="room_tone">Room Tone ($0.02)</SelectItem>
                   <SelectItem value="sfx">Foley / SFX ($0.02)</SelectItem>
                 </SelectGroup>
@@ -376,8 +350,8 @@ export function Stage4Edit({
 
         {epAudio.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-[rgba(148,179,224,0.18)] bg-[#0b1120]/50 px-6 py-12 text-center text-xs text-[#94a3b8]">
-            No audio cues yet. Click Add Track to create a Kie.ai episode score
-            or room tone bed.
+            No diegetic audio cues yet. Click Add Track to create a room tone
+            bed or Foley SFX cue.
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">

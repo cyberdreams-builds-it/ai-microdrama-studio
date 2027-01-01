@@ -20,6 +20,10 @@ export async function POST(request: NextRequest) {
       prompt?: string;
       durationSec?: number;
       duckingDb?: number;
+      crossfadeEnabled?: boolean;
+      overrideClipPaths?: string[];
+      crossfadeBoundaries?: boolean[];
+      outputFilename?: string;
     };
 
     if (!body.episodeId) {
@@ -46,26 +50,34 @@ export async function POST(request: NextRequest) {
         .where(eq(clips.episodeId, ep.id))
         .all();
 
-      const clipPaths = epClips
-        .map((c) => c.localVideoPath)
-        .filter((p): p is string => Boolean(p));
+      const hasOverride =
+        Array.isArray(body.overrideClipPaths) && body.overrideClipPaths.length > 0;
+      const clipPaths = hasOverride
+        ? body.overrideClipPaths!
+        : epClips
+            .map((c) => c.localVideoPath)
+            .filter((p): p is string => Boolean(p));
 
-      const epAudio = db
-        .select()
-        .from(audioTracks)
-        .where(eq(audioTracks.episodeId, ep.id))
-        .all();
-
-      const readyScore = epAudio.find(
-        (t) => t.trackType === "score" && t.localFilePath
-      );
+      const crossfadeEnabled = body.crossfadeEnabled !== false;
+      const crossfadeBoundaries =
+        body.crossfadeBoundaries ??
+        (crossfadeEnabled && !hasOverride
+          ? epClips
+              .filter((c) => Boolean(c.localVideoPath))
+              .slice(1)
+              .map((c) => c.routerMode === "CONT")
+          : []);
 
       const roughCutPath = await exportEpisodeRoughCut({
         projectId: ep.projectId,
         episodeId: ep.id,
         clipPaths,
-        scoreAudioPath: readyScore?.localFilePath ?? null,
-        duckingDb: body.duckingDb ?? readyScore?.duckingDb ?? -20,
+        scoreAudioPath: null,
+        crossfadeBoundaries,
+        crossfadeFrames: 4,
+        outputWidth: 1920,
+        outputHeight: 1080,
+        outputFilename: body.outputFilename,
       });
 
       return NextResponse.json({ ok: true, roughCutPath });

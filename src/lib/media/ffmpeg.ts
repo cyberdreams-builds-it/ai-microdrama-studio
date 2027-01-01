@@ -78,6 +78,37 @@ export async function extractLastFrame(params: {
 }
 
 /**
+ * Extracts the final frame as a JPEG into `public/assets/frames/{frameName}_last.jpg`
+ * and returns the public URL `/assets/frames/{frameName}_last.jpg`.
+ */
+export async function extractLastFrameToPublicFrames(params: {
+  videoPath: string;
+  frameName: string;
+}): Promise<string> {
+  const normalizedVideo = params.videoPath.startsWith("/assets/")
+    ? path.join("public", params.videoPath.slice(1))
+    : params.videoPath;
+  const inputAbs = resolveVaultPath(normalizedVideo);
+  const framesDir = path.join(process.cwd(), "public", "assets", "frames");
+  fs.mkdirSync(framesDir, { recursive: true });
+  const safeName = params.frameName.replace(/[^a-zA-Z0-9_-]/g, "_");
+  const filename = `${safeName}_last.jpg`;
+  const outputAbs = path.join(framesDir, filename);
+
+  await new Promise<void>((resolve, reject) => {
+    ffmpeg(inputAbs)
+      .inputOptions(["-sseof -0.15"])
+      .outputOptions(["-frames:v 1", "-update 1", "-q:v 2"])
+      .output(outputAbs)
+      .on("end", () => resolve())
+      .on("error", (err) => reject(err))
+      .run();
+  });
+
+  return `/assets/frames/${filename}`;
+}
+
+/**
  * Safe-zone center-cropping for Tier 2 (`4:5`, `2:3`) and Tier 3 (`5:4`, `3:2`)
  * editorial aspect ratios when rendered from a Tier 1 fallback container (`3:4`, `4:3`, `16:9`).
  */
@@ -239,8 +270,59 @@ export async function generateLocalAudioCue(params: {
 }
 
 /**
+ * Probes exact video stream duration (and fps) via ffprobe so rough-cut
+ * crossfade offsets align to exact frame boundaries without AAC padding drift.
+ */
+async function probeClipTiming(absPath: string): Promise<{
+  videoDurationSec: number;
+  fps: number;
+}> {
+  const { stdout } = await execFileAsync("ffprobe", [
+    "-v",
+    "error",
+    "-show_entries",
+    "format=duration:stream=codec_type,r_frame_rate,nb_frames,duration",
+    "-of",
+    "json",
+    absPath,
+  ]);
+  const parsed = JSON.parse(stdout) as {
+    format?: { duration?: string };
+    streams?: Array<{
+      codec_type?: string;
+      r_frame_rate?: string;
+      nb_frames?: string;
+      duration?: string;
+    }>;
+  };
+  const vStream = (parsed.streams ?? []).find((s) => s.codec_type === "video");
+  let fps = 30;
+  if (vStream?.r_frame_rate && vStream.r_frame_rate.includes("/")) {
+    const [num, den] = vStream.r_frame_rate.split("/").map(Number);
+    if (Number.isFinite(num) && Number.isFinite(den) && den > 0) {
+      fps = num / den;
+    }
+  }
+  const nbFrames = Number(vStream?.nb_frames ?? 0);
+  const streamDur = Number(vStream?.duration ?? 0);
+  const formatDur = Number(parsed.format?.duration ?? 0);
+  const videoDurationSec =
+    nbFrames > 0 && fps > 0
+      ? nbFrames / fps
+      : streamDur > 0
+        ? streamDur
+        : formatDur;
+
+  return { videoDurationSec, fps };
+}
+
+/**
  * Exports a Rough-Cut Episode Preview MP4 combining available local clip videos
- * and ducking the episode's active score track by `duckingDb` (e.g. -20 dB).
+ * using the Stage 4 timeline pipeline:
+ * - Optional 4-frame CONT crossfades (`xfade` + `acrossfade`) at specified boundaries
+ * - Optional 1080p upscaling (`lanczos`, `setsar=1`, `yuv420p`)
+ * - Exact video/audio frame-locked trimming to eliminate AAC padding overhang
+ * - Preserves embedded diegetic audio & dialogue (no score/music unless explicitly supplied)
  */
 export async function exportEpisodeRoughCut(params: {
   projectId: string;
@@ -248,6 +330,17 @@ export async function exportEpisodeRoughCut(params: {
   clipPaths: string[];
   scoreAudioPath?: string | null;
   duckingDb?: number;
+  /** Per-boundary CONT crossfade flags (length = clipPaths.length - 1). */
+  crossfadeBoundaries?: boolean[];
+  /** Crossfade length in frames (default: 4 frames when crossfadeBoundaries has any true entry). */
+  crossfadeFrames?: number;
+  /** Optional target output dimensions (e.g. 1920x1080 upscaled preview). */
+  outputWidth?: number;
+  outputHeight?: number;
+  /** Optional target output FPS (defaults to first clip's native FPS). */
+  outputFps?: number;
+  /** Optional custom filename inside storage/projects/{projectId}/clips/ (non-destructive). */
+  outputFilename?: string;
 }): Promise<string> {
   const validClips = params.clipPaths
     .map((p) => resolveVaultPath(p))
@@ -260,44 +353,153 @@ export async function exportEpisodeRoughCut(params: {
   }
 
   const clipsDir = getProjectVaultDir(params.projectId, "clips");
-  const concatListPath = path.join(
-    clipsDir,
-    `${params.episodeId}_concat_list.txt`
-  );
-  const concatLines = validClips
-    .map((p) => `file '${p.replace(/\\/g, "/").replace(/'/g, "'\\''")}'`)
-    .join("\n");
-  fs.writeFileSync(concatListPath, concatLines, "utf-8");
-
+  const safeFilename = params.outputFilename
+    ? path.basename(params.outputFilename)
+    : `${params.episodeId}_rough_cut.mp4`;
   const stitchedPath = path.join(
     clipsDir,
-    `${params.episodeId}_stitched_temp.mp4`
+    `${params.episodeId}_stitched_temp_${Date.now()}.mp4`
   );
-  const finalOutputPath = path.join(
-    clipsDir,
-    `${params.episodeId}_rough_cut.mp4`
-  );
+  const finalOutputPath = path.join(clipsDir, safeFilename);
 
-  await execFileAsync("ffmpeg", [
-    "-y",
-    "-f",
-    "concat",
-    "-safe",
-    "0",
-    "-i",
-    concatListPath,
-    "-c:v",
-    "libx264",
-    "-preset",
-    "veryfast",
-    "-pix_fmt",
-    "yuv420p",
-    "-c:a",
-    "aac",
-    "-movflags",
-    "+faststart",
-    stitchedPath,
-  ]);
+  const hasCustomFilterPipeline =
+    Boolean(params.outputWidth && params.outputHeight) ||
+    Boolean(params.crossfadeBoundaries?.some(Boolean));
+
+  if (!hasCustomFilterPipeline) {
+    const concatListPath = path.join(
+      clipsDir,
+      `${params.episodeId}_concat_list.txt`
+    );
+    const concatLines = validClips
+      .map((p) => `file '${p.replace(/\\/g, "/").replace(/'/g, "'\\''")}'`)
+      .join("\n");
+    fs.writeFileSync(concatListPath, concatLines, "utf-8");
+
+    await execFileAsync("ffmpeg", [
+      "-y",
+      "-f",
+      "concat",
+      "-safe",
+      "0",
+      "-i",
+      concatListPath,
+      "-c:v",
+      "libx264",
+      "-preset",
+      "veryfast",
+      "-pix_fmt",
+      "yuv420p",
+      "-c:a",
+      "aac",
+      "-movflags",
+      "+faststart",
+      stitchedPath,
+    ]);
+    fs.rmSync(concatListPath, { force: true });
+  } else {
+    const timings = await Promise.all(validClips.map((p) => probeClipTiming(p)));
+    const targetFps = params.outputFps ?? Math.round(timings[0]?.fps || 30);
+    const xfFrames = params.crossfadeFrames ?? 4;
+    const xfSec = Number((xfFrames / targetFps).toFixed(6));
+    const scaleChain =
+      params.outputWidth && params.outputHeight
+        ? `,scale=${params.outputWidth}:${params.outputHeight}:flags=lanczos,setsar=1`
+        : ",setsar=1";
+
+    const inputArgs: string[] = [];
+    for (const absPath of validClips) {
+      inputArgs.push("-i", absPath);
+    }
+
+    const filterParts: string[] = [];
+    // Normalize every clip to exact frame-locked video & audio durations, uniform fps, pixel format, and 44.1kHz stereo audio
+    for (let i = 0; i < validClips.length; i++) {
+      const dur = Number(timings[i].videoDurationSec.toFixed(6));
+      filterParts.push(
+        `[${i}:v]trim=start=0:duration=${dur},setpts=PTS-STARTPTS,fps=${targetFps}${scaleChain},format=yuv420p,settb=1/${targetFps}[v${i}]`
+      );
+      filterParts.push(
+        `[${i}:a]atrim=start=0:duration=${dur},asetpts=PTS-STARTPTS,aresample=44100:async=1,aformat=sample_rates=44100:channel_layouts=stereo[a${i}]`
+      );
+    }
+
+    let currentV = "v0";
+    let currentA = "a0";
+    let cumulativeDur = timings[0].videoDurationSec;
+
+    for (let i = 1; i < validClips.length; i++) {
+      const isContCrossfade = Boolean(params.crossfadeBoundaries?.[i - 1]);
+      const nextV = `v${i}`;
+      const nextA = `a${i}`;
+      const outV = i === validClips.length - 1 ? "vout" : `vx${i}`;
+      const outA = i === validClips.length - 1 ? "aout" : `ax${i}`;
+
+      if (isContCrossfade && xfSec > 0) {
+        const offset = Number(Math.max(0, cumulativeDur - xfSec).toFixed(6));
+        filterParts.push(
+          `[${currentV}][${nextV}]xfade=transition=fade:duration=${xfSec}:offset=${offset}[${outV}]`
+        );
+        filterParts.push(
+          `[${currentA}][${nextA}]acrossfade=d=${xfSec}:c1=tri:c2=tri[${outA}]`
+        );
+        cumulativeDur = cumulativeDur + timings[i].videoDurationSec - xfSec;
+      } else {
+        // Hard cut on video; tiny 15ms micro-fade on audio boundary to prevent digital click/pop
+        const microFade = 0.015;
+        const tailStart = Number(Math.max(0, cumulativeDur - microFade).toFixed(6));
+        filterParts.push(
+          `[${currentV}][${nextV}]concat=n=2:v=1:a=0,settb=1/${targetFps},setpts=PTS-STARTPTS[${outV}]`
+        );
+        filterParts.push(
+          `[${currentA}]afade=t=out:st=${tailStart}:d=${microFade}[${currentA}f];` +
+            `[${nextA}]afade=t=in:st=0:d=${microFade}[${nextA}f];` +
+            `[${currentA}f][${nextA}f]concat=n=2:v=0:a=1[${outA}]`
+        );
+        cumulativeDur = cumulativeDur + timings[i].videoDurationSec;
+      }
+
+      currentV = outV;
+      currentA = outA;
+    }
+
+    if (validClips.length === 1) {
+      filterParts.push(`[v0]copy[vout]`);
+      filterParts.push(`[a0]acopy[aout]`);
+    }
+
+    await execFileAsync("ffmpeg", [
+      "-y",
+      ...inputArgs,
+      "-filter_complex",
+      filterParts.join(";"),
+      "-map",
+      "[vout]",
+      "-map",
+      "[aout]",
+      "-c:v",
+      "libx264",
+      "-preset",
+      "medium",
+      "-crf",
+      "18",
+      "-pix_fmt",
+      "yuv420p",
+      "-r",
+      String(targetFps),
+      "-c:a",
+      "aac",
+      "-b:a",
+      "192k",
+      "-ar",
+      "44100",
+      "-ac",
+      "2",
+      "-movflags",
+      "+faststart",
+      stitchedPath,
+    ]);
+  }
 
   const scoreAbs = params.scoreAudioPath
     ? resolveVaultPath(params.scoreAudioPath)
@@ -330,6 +532,5 @@ export async function exportEpisodeRoughCut(params: {
     fs.renameSync(stitchedPath, finalOutputPath);
   }
 
-  fs.rmSync(concatListPath, { force: true });
   return toRelativeVaultPath(finalOutputPath);
 }
