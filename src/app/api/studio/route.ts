@@ -6,11 +6,19 @@ import {
   assets,
   audioTracks,
   clips,
+  clipTakes,
   episodes,
   jobs,
   projects,
 } from "@/db/schema";
-import { isRealApiKey, type QueueTier } from "@/lib/adapters/types";
+import {
+  isRealApiKey,
+  type OpenRouterVideoModelId,
+  type QueueTier,
+  type VideoProviderId,
+  type VideoResolution,
+} from "@/lib/adapters/types";
+import { getStage1EngineMode } from "@/lib/narrative/feature-flag";
 import {
   getStudioSettings,
   updateStudioSettings,
@@ -39,11 +47,13 @@ export async function GET(request: NextRequest) {
           kie: isRealApiKey(process.env.KIE_API_KEY),
           higgsfield: isRealApiKey(process.env.HIGGSFIELD_API_KEY),
         },
+        stage1EngineMode: getStage1EngineMode(),
         projects: allProjects,
         activeProject: null,
         assets: [],
         episodes: [],
         clips: [],
+        clipTakes: [],
         audioTracks: [],
         jobs: [],
       });
@@ -71,6 +81,28 @@ export async function GET(request: NextRequest) {
             .from(clips)
             .where(inArray(clips.episodeId, epIds))
             .all()
+            .sort((a, b) => {
+              if (a.episodeId !== b.episodeId) {
+                return epIds.indexOf(a.episodeId) - epIds.indexOf(b.episodeId);
+              }
+              if ((a.sortOrder ?? 0) !== (b.sortOrder ?? 0)) {
+                return (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
+              }
+              return a.sceneCode.localeCompare(b.sceneCode, undefined, {
+                numeric: true,
+              });
+            })
+        : [];
+
+    const clipIds = projectClips.map((c) => c.id);
+    const projectClipTakes =
+      clipIds.length > 0
+        ? db
+            .select()
+            .from(clipTakes)
+            .where(inArray(clipTakes.clipId, clipIds))
+            .all()
+            .sort((a, b) => a.takeNumber - b.takeNumber)
         : [];
 
     const projectAudio =
@@ -97,11 +129,13 @@ export async function GET(request: NextRequest) {
         kie: isRealApiKey(process.env.KIE_API_KEY),
         higgsfield: isRealApiKey(process.env.HIGGSFIELD_API_KEY),
       },
+      stage1EngineMode: getStage1EngineMode(),
       projects: allProjects,
       activeProject,
       assets: projectAssets,
       episodes: projectEpisodes,
       clips: projectClips,
+      clipTakes: projectClipTakes,
       audioTracks: projectAudio,
       jobs: recentJobs,
     });
@@ -120,6 +154,9 @@ export async function PATCH(request: NextRequest) {
         resetSessionSpend?: boolean;
         defaultQueueTier?: QueueTier;
         askBeforeGenerating?: boolean;
+        videoProvider?: VideoProviderId;
+        openrouterVideoModel?: OpenRouterVideoModelId;
+        defaultVideoResolution?: VideoResolution;
       };
       project?: {
         id: string;
@@ -131,6 +168,10 @@ export async function PATCH(request: NextRequest) {
         paletteJson?: string;
         sourceText?: string;
         auditMd?: string;
+        status?: "open" | "completed";
+        posterPath?: string | null;
+        posterStatus?: "pending" | "generating" | "ready" | "failed";
+        posterPrompt?: string | null;
       };
     };
 

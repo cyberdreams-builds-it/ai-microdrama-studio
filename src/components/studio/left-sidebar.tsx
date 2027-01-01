@@ -30,6 +30,8 @@ interface LeftSidebarProps {
   activeStage: StudioStage;
   activeEpisodeId: string | null;
   generatingAssetIds: string[];
+  planningEpisodeIds?: string[];
+  generatingClipIds?: string[];
   onSelectEpisode: (episodeId: string) => void;
   onCreateEpisode: () => Promise<void>;
   onSplitEpisode: (episodeId: string) => Promise<void>;
@@ -46,6 +48,8 @@ export function LeftSidebar({
   activeStage,
   activeEpisodeId,
   generatingAssetIds,
+  planningEpisodeIds = [],
+  generatingClipIds = [],
   onSelectEpisode,
   onCreateEpisode,
   onSplitEpisode,
@@ -65,11 +69,20 @@ export function LeftSidebar({
 
   const primaryAssets = React.useMemo(
     () =>
-      assets.filter(
-        (a) =>
-          a.type !== "character_variant" &&
-          !projectMeta.assetMeta?.[a.id]?.parentAssetId
-      ),
+      assets
+        .filter(
+          (a) =>
+            a.type !== "character_variant" &&
+            !projectMeta.assetMeta?.[a.id]?.parentAssetId
+        )
+        .sort((a, b) => {
+          const prioDiff = (a.riskPriority ?? 50) - (b.riskPriority ?? 50);
+          if (prioDiff !== 0) return prioDiff;
+          const rankA = projectMeta.assetMeta?.[a.id]?.screenTimeRank ?? 999;
+          const rankB = projectMeta.assetMeta?.[b.id]?.screenTimeRank ?? 999;
+          if (rankA !== rankB) return rankA - rankB;
+          return a.id.localeCompare(b.id);
+        }),
     [assets, projectMeta.assetMeta]
   );
 
@@ -88,27 +101,43 @@ export function LeftSidebar({
     <aside
       className={cn(
         "flex shrink-0 flex-col border-r border-[rgba(148,179,224,0.14)] bg-[#0b1120]/65 transition-[width] duration-200 [transition-timing-function:var(--ease-out)]",
-        collapsed ? "w-14" : "w-56"
+        collapsed ? "w-14" : activeStage === 3 ? "w-[220px]" : "w-56"
       )}
     >
       <div className="flex h-11 items-center justify-between border-b border-[rgba(148,179,224,0.1)] px-3">
         {!collapsed && (
           <span className="text-[11px] font-medium text-[#94a3b8]">
-            {activeStage === 2 ? "Visual Bible" : "Navigator"}
+            {activeStage === 2
+              ? "Visual Bible"
+              : activeStage === 3
+                ? "All episodes"
+                : "Navigator"}
           </span>
         )}
-        <button
-          type="button"
-          onClick={() => setCollapsed((v) => !v)}
-          title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-          className="rounded-md p-1 text-[#94a3b8] transition-colors hover:bg-[rgba(24,39,72,0.45)] hover:text-[#f1f5f9]"
-        >
-          {collapsed ? (
-            <PanelLeftOpen className="h-4 w-4" />
-          ) : (
-            <PanelLeftClose className="h-4 w-4" />
+        <div className="flex items-center gap-1">
+          {!collapsed && activeStage === 3 && (
+            <button
+              type="button"
+              onClick={() => void onCreateEpisode()}
+              title="Add Episode"
+              className="rounded-md p-1 text-[#94a3b8] transition-colors hover:bg-[rgba(24,39,72,0.45)] hover:text-[#f1f5f9]"
+            >
+              <Plus className="h-3.5 w-3.5" />
+            </button>
           )}
-        </button>
+          <button
+            type="button"
+            onClick={() => setCollapsed((v) => !v)}
+            title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            className="rounded-md p-1 text-[#94a3b8] transition-colors hover:bg-[rgba(24,39,72,0.45)] hover:text-[#f1f5f9]"
+          >
+            {collapsed ? (
+              <PanelLeftOpen className="h-4 w-4" />
+            ) : (
+              <PanelLeftClose className="h-4 w-4" />
+            )}
+          </button>
+        </div>
       </div>
 
       <ScrollArea className="flex-1">
@@ -314,6 +343,21 @@ export function LeftSidebar({
                 <div className="space-y-1">
                   {episodes.map((ep, idx) => {
                     const epClips = clips.filter((c) => c.episodeId === ep.id);
+                    const readyCount = epClips.filter(
+                      (c) =>
+                        c.status === "passed" ||
+                        c.status === "upscaled" ||
+                        Boolean(c.localVideoPath)
+                    ).length;
+                    const isPlanning =
+                      planningEpisodeIds.includes(ep.id) ||
+                      ep.planStatus === "splitting" ||
+                      ep.planStatus === "writing_prompts";
+                    const isGenerating = epClips.some(
+                      (c) =>
+                        generatingClipIds.includes(c.id) ||
+                        c.status === "generating"
+                    );
                     const totalSec = epClips.reduce(
                       (acc, c) => acc + (c.durationSec || 0),
                       0
@@ -327,7 +371,16 @@ export function LeftSidebar({
                         <motion.button
                           type="button"
                           whileTap={{ scale: 0.98 }}
-                          onClick={() => onSelectEpisode(ep.id)}
+                          onClick={() => {
+                            onSelectEpisode(ep.id);
+                            const el = document.getElementById(
+                              `episode-card-${ep.id}`
+                            );
+                            el?.scrollIntoView({
+                              behavior: "smooth",
+                              block: "start",
+                            });
+                          }}
                           title={`Episode ${ep.episodeNumber}: ${ep.title}`}
                           className={cn(
                             "flex w-full items-center gap-2 rounded-lg border px-2.5 py-2 text-left transition-colors",
@@ -337,18 +390,36 @@ export function LeftSidebar({
                             collapsed && "justify-center px-0"
                           )}
                         >
-                          <Film
-                            className={cn(
-                              "h-3.5 w-3.5 shrink-0",
-                              isSelected ? "text-blue-400" : "text-[#94a3b8]"
-                            )}
-                          />
+                          {isPlanning || isGenerating ? (
+                            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-sky-400" />
+                          ) : (
+                            <Film
+                              className={cn(
+                                "h-3.5 w-3.5 shrink-0",
+                                isSelected ? "text-blue-400" : "text-[#94a3b8]"
+                              )}
+                            />
+                          )}
                           {!collapsed && (
                             <span className="flex min-w-0 flex-1 flex-col">
                               <span className="flex items-center justify-between gap-1 text-xs font-medium">
-                                <span>Ep {ep.episodeNumber}</span>
-                                <span className="font-mono text-[10px] tabular-nums text-[#94a3b8] group-hover:opacity-0 transition-opacity">
-                                  {totalSec > 0 ? `${totalSec}s` : "60s"}
+                                <span>Episode {ep.episodeNumber}</span>
+                                <span
+                                  className={cn(
+                                    "font-mono text-[10px] tabular-nums transition-opacity",
+                                    readyCount > 0 &&
+                                      readyCount === epClips.length
+                                      ? "text-emerald-400"
+                                      : "text-[#94a3b8]",
+                                    activeStage !== 3 &&
+                                      "group-hover:opacity-0"
+                                  )}
+                                >
+                                  {activeStage === 3
+                                    ? `${readyCount}/${epClips.length}`
+                                    : totalSec > 0
+                                      ? `${totalSec}s`
+                                      : "60s"}
                                 </span>
                               </span>
                               <span className="truncate text-[11px] opacity-80">
@@ -358,7 +429,7 @@ export function LeftSidebar({
                           )}
                         </motion.button>
 
-                        {!collapsed && (
+                        {!collapsed && activeStage !== 3 && (
                           <div className="pointer-events-none absolute right-1.5 top-1.5 flex items-center gap-1 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100">
                             <button
                               type="button"

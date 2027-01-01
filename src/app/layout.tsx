@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import "@fontsource-variable/plus-jakarta-sans";
 import "@fontsource-variable/jetbrains-mono";
 import { MotionProvider } from "@/components/providers/motion-provider";
+import { StudioCustomCursor } from "@/components/StudioCustomCursor";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -21,7 +22,10 @@ export default function RootLayout({
         suppressHydrationWarning
         className="min-h-screen bg-[#050811] font-sans text-[#f1f5f9] antialiased"
       >
-        <MotionProvider>{children}</MotionProvider>
+        <MotionProvider>
+          <StudioCustomCursor />
+          {children}
+        </MotionProvider>
       </body>
     </html>
   );

@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Loader2, ShieldAlert, Sparkles, X } from "lucide-react";
+import { ShieldAlert, Sparkles, X } from "lucide-react";
 import { ContinuityDrawer } from "@/components/studio/continuity-drawer";
 import { LeftSidebar } from "@/components/studio/left-sidebar";
 import {
@@ -33,12 +33,14 @@ import {
   type AnalysisChecklistSummary,
   type CoDirectorAttachment,
   type ContinuityLedgerData,
+  type DeletedAssetSnapshot,
   type PacingTarget,
   parseProjectMeta,
   type PendingGenerationConfirm,
   type SpendAlertState,
   type StudioSnapshot,
   type StudioStage,
+  type SyncMissingCandidate,
 } from "@/types/studio";
 
 const stageTransitionVariants = {
@@ -103,7 +105,6 @@ export function StudioWorkspace({
   );
   const [pendingConfirm, setPendingConfirm] =
     React.useState<PendingGenerationConfirm | null>(null);
-  const [confirmBusy, setConfirmBusy] = React.useState(false);
   const [toastMessage, setToastMessage] = React.useState<string | null>(null);
 
   const [selectedModel, setSelectedModel] = React.useState("z-ai/glm-5.3:free");
@@ -170,6 +171,56 @@ export function StudioWorkspace({
     []
   );
   const [castLiveSec, setCastLiveSec] = React.useState<number | null>(null);
+
+  // Stage 3 Episode Planning Timer & Active Clip Generation Spinners
+  const [planningEpisodeIds, setPlanningEpisodeIds] = React.useState<string[]>(
+    []
+  );
+  const [generatingClipIds, setGeneratingClipIds] = React.useState<string[]>(
+    []
+  );
+  const [episodesLiveSec, setEpisodesLiveSec] = React.useState<number | null>(
+    null
+  );
+
+  const handleSetEpisodePlanning = React.useCallback(
+    (episodeId: string, active: boolean) => {
+      setPlanningEpisodeIds((prev) =>
+        active
+          ? prev.includes(episodeId)
+            ? prev
+            : [...prev, episodeId]
+          : prev.filter((id) => id !== episodeId)
+      );
+    },
+    []
+  );
+
+  const handleSetClipGenerating = React.useCallback(
+    (clipId: string, active: boolean) => {
+      setGeneratingClipIds((prev) =>
+        active
+          ? prev.includes(clipId)
+            ? prev
+            : [...prev, clipId]
+          : prev.filter((id) => id !== clipId)
+      );
+    },
+    []
+  );
+
+  const isEpisodesPlanningActive = planningEpisodeIds.length > 0;
+  React.useEffect(() => {
+    if (!isEpisodesPlanningActive) {
+      setEpisodesLiveSec(null);
+      return;
+    }
+    setEpisodesLiveSec((prev) => (prev === null ? 0 : prev));
+    const timer = window.setInterval(() => {
+      setEpisodesLiveSec((prev) => (prev ?? 0) + 1);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isEpisodesPlanningActive]);
 
   const handleSetAssetGenerating = React.useCallback(
     (assetId: string, active: boolean) => {
@@ -390,6 +441,7 @@ export function StudioWorkspace({
           const mergedMeta = {
             ...latestMeta,
             analysisElapsedSec: finalElapsed,
+            analysisStatus: "done" as const,
           };
           await fetch("/api/studio", {
             method: "PATCH",
@@ -401,6 +453,18 @@ export function StudioWorkspace({
               },
             }),
           });
+
+          // Quietly kick off background 1:1 Launch Hub series poster if still pending
+          if (refreshedSnap.activeProject.posterStatus === "pending") {
+            void fetch(
+              `/api/projects/${encodeURIComponent(activeProject.id)}/poster`,
+              {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ force: false }),
+              }
+            ).catch(() => {});
+          }
         }
       }
 
@@ -603,6 +667,7 @@ export function StudioWorkspace({
         onStageChange={navigateToStage}
         scriptTimerSec={scriptTimerSec}
         castTimerSec={castLiveSec}
+        episodesTimerSec={episodesLiveSec}
         onUpdateProjectDefaults={async (patch) => {
           if (!activeProject) return;
           const res = await fetch("/api/studio", {
@@ -708,6 +773,8 @@ export function StudioWorkspace({
           activeStage={activeStage}
           activeEpisodeId={activeEpisode?.id ?? null}
           generatingAssetIds={generatingAssetIds}
+          planningEpisodeIds={planningEpisodeIds}
+          generatingClipIds={generatingClipIds}
           onSelectEpisode={(epId) => {
             setActiveEpisodeId(epId);
             navigateToStage(3);
@@ -745,6 +812,7 @@ export function StudioWorkspace({
                 {activeStage === 1 ? (
                   <Stage1Script
                     project={activeProject}
+                    stage1EngineMode={snapshot.stage1EngineMode ?? "legacy"}
                     telemetry={analysisTelemetry}
                     onSaveProject={async (patch) => {
                       const res = await fetch("/api/studio", {
@@ -761,12 +829,14 @@ export function StudioWorkspace({
                     onStartAnalyze={handleStartAnalyze}
                     onTogglePauseAnalyze={handleTogglePauseAnalyze}
                     onOpenTransitionModal={() => setTransitionModalOpen(true)}
+                    onNotify={showToast}
                   />
                 ) : activeStage === 2 ? (
                   <Stage2Assets
                     project={activeProject}
                     assets={snapshot.assets}
                     episodes={snapshot.episodes}
+                    activeEpisodeNumber={activeEpisode?.episodeNumber ?? 1}
                     compilingCast={compilingCast}
                     compilingElapsedSec={compilingElapsedSec}
                     generatingAssetIds={generatingAssetIds}
@@ -833,10 +903,140 @@ export function StudioWorkspace({
                       await runWithOptionalConfirm(actionFn, confirmMeta);
                     }}
                     onOpenSettings={() => setSettingsOpen(true)}
+                    onRetryCastExtraction={async () => {
+                      const res = await fetch("/api/analyze", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                          projectId: activeProject.id,
+                          action: "extract_cast",
+                          model: selectedModel,
+                        }),
+                      });
+                      const data = (await res.json().catch(() => ({}))) as {
+                        ok?: boolean;
+                        extractedCount?: number;
+                        error?: string;
+                      };
+                      await refreshStudio(activeProject.id);
+                      if (res.ok && data.ok) {
+                        showToast(
+                          `Extracted ${data.extractedCount ?? 0} story character${data.extractedCount === 1 ? "" : "s"}`
+                        );
+                      } else {
+                        showToast(
+                          data.error ||
+                            "Cast extraction could not find concrete characters"
+                        );
+                      }
+                    }}
+                    onRetryLocationExtraction={async () => {
+                      const res = await fetch("/api/analyze", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                          projectId: activeProject.id,
+                          action: "extract_locations",
+                          model: selectedModel,
+                        }),
+                      });
+                      const data = (await res.json().catch(() => ({}))) as {
+                        ok?: boolean;
+                        extractedCount?: number;
+                        error?: string;
+                      };
+                      await refreshStudio(activeProject.id);
+                      if (res.ok && data.ok) {
+                        showToast(
+                          `Extracted ${data.extractedCount ?? 0} story location${data.extractedCount === 1 ? "" : "s"}`
+                        );
+                      } else {
+                        showToast(
+                          data.error || "Location extraction could not find concrete sets"
+                        );
+                      }
+                    }}
+                    onPreviewScriptSync={async () => {
+                      const res = await fetch("/api/analyze", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                          projectId: activeProject.id,
+                          action: "sync_preview",
+                          model: selectedModel,
+                        }),
+                      });
+                      const data = (await res.json().catch(() => ({}))) as {
+                        ok?: boolean;
+                        missingFromScript?: SyncMissingCandidate[];
+                        previouslyDeleted?: DeletedAssetSnapshot[];
+                        error?: string;
+                      };
+                      return {
+                        missingFromScript: data.missingFromScript ?? [],
+                        previouslyDeleted: data.previouslyDeleted ?? [],
+                        error: data.error,
+                      };
+                    }}
+                    onCommitScriptSync={async ({ restoreIds, newEntities }) => {
+                      const res = await fetch("/api/analyze", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                          projectId: activeProject.id,
+                          action: "sync_commit",
+                          restoreIds,
+                          newEntities,
+                        }),
+                      });
+                      const data = (await res.json().catch(() => ({}))) as {
+                        ok?: boolean;
+                        restoredCount?: number;
+                        addedCount?: number;
+                        error?: string;
+                      };
+                      await refreshStudio(activeProject.id);
+                      if (res.ok && data.ok) {
+                        const parts: string[] = [];
+                        if ((data.restoredCount ?? 0) > 0) {
+                          parts.push(
+                            `restored ${data.restoredCount} deleted`
+                          );
+                        }
+                        if ((data.addedCount ?? 0) > 0) {
+                          parts.push(`added ${data.addedCount} from script`);
+                        }
+                        showToast(
+                          parts.length > 0
+                            ? `Synced: ${parts.join(", ")}`
+                            : "Cast & Sets is already up to date"
+                        );
+                      } else {
+                        showToast(data.error || "Sync failed");
+                      }
+                    }}
+                    onDismissDeletedAsset={async (deletedId) => {
+                      await fetch(
+                        `/api/assets?dismissDeletedId=${encodeURIComponent(deletedId)}&projectId=${encodeURIComponent(activeProject.id)}`,
+                        { method: "DELETE" }
+                      );
+                      await refreshStudio(activeProject.id);
+                    }}
+                    onNotify={showToast}
                     onRefresh={async () => {
                       await refreshStudio(activeProject.id);
                     }}
-                    onAdvanceStage={navigateToStage}
+                    onAdvanceStage={(stage, episodeNumber) => {
+                      if (typeof episodeNumber === "number") {
+                        const targetEp = snapshot.episodes.find(
+                          (e) => e.episodeNumber === episodeNumber
+                        );
+                        if (targetEp) {
+                          setActiveEpisodeId(targetEp.id);
+                        }
+                      }
+                      navigateToStage(stage);
+                    }}
                   />
                 ) : activeStage === 3 ? (
                   <Stage3Clips
@@ -845,33 +1045,29 @@ export function StudioWorkspace({
                     episodes={snapshot.episodes}
                     assets={snapshot.assets}
                     clips={snapshot.clips}
+                    clipTakes={snapshot.clipTakes ?? []}
+                    settings={snapshot.settings}
                     defaultQueueTier={
                       (snapshot.settings.defaultQueueTier as QueueTier) || "vip"
                     }
+                    selectedModel={selectedModel}
+                    planningEpisodeIds={planningEpisodeIds}
+                    generatingClipIds={generatingClipIds}
+                    onSetEpisodePlanning={handleSetEpisodePlanning}
+                    onSetClipGenerating={handleSetClipGenerating}
                     onSelectEpisode={(epId) => setActiveEpisodeId(epId)}
                     onCreateEpisode={handleCreateEpisode}
-                    onPlanEpisode={async (episodeId) => {
-                      const res = await fetch("/api/episodes/plan", {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ episodeId }),
-                      });
-                      if (!(await handleApiError(res))) {
-                        await refreshStudio(activeProject.id);
-                        showToast(
-                          "Episode planned into R2V / CONT / I2V shot cards"
-                        );
-                      }
-                    }}
-                    onUpdateEpisodeScript={async (episodeId, scriptMd) => {
+                    onUpdateEpisode={async (episodeId, patch) => {
                       const res = await fetch("/api/episodes", {
                         method: "PATCH",
                         headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ id: episodeId, scriptMd }),
+                        body: JSON.stringify({ id: episodeId, ...patch }),
                       });
                       if (!(await handleApiError(res))) {
                         await refreshStudio(activeProject.id);
-                        showToast("Episode script saved");
+                        if (patch.action === "clear_clips") {
+                          showToast("Cleared episode clips");
+                        }
                       }
                     }}
                     onCreateClip={async (payload) => {
@@ -882,7 +1078,7 @@ export function StudioWorkspace({
                       });
                       if (!(await handleApiError(res))) {
                         await refreshStudio(activeProject.id);
-                        showToast(`Added Clip ${payload.sceneCode}`);
+                        showToast(`Added ${payload.title || "new clip"}`);
                       }
                     }}
                     onUpdateClip={async (id, patch, confirmMeta) => {
@@ -894,16 +1090,14 @@ export function StudioWorkspace({
                         });
                         if (!(await handleApiError(res))) {
                           await refreshStudio(activeProject.id);
-                          if (patch.action === "generate") {
-                            showToast(
-                              "480p draft take(s) rendered + CONT end-frame extracted"
-                            );
-                          } else if (patch.action === "upscale_1080p") {
-                            showToast("Finished 1080p master clip");
-                          } else if (patch.action === "select_take") {
-                            showToast("Selected winning 480p take");
-                          } else if (patch.action === "extract_last_frame") {
-                            showToast("Extracted CONT end-frame (.png)");
+                          if (patch.action === "select_take") {
+                            showToast("Switched active clip take");
+                          } else if (patch.action === "split_clip") {
+                            showToast("Split clip into two sequential shots");
+                          } else if (patch.action === "merge_next") {
+                            showToast("Merged with next clip");
+                          } else if (patch.action === "clear_takes") {
+                            showToast("Cleared video takes");
                           }
                         }
                       }, confirmMeta);
@@ -915,7 +1109,16 @@ export function StudioWorkspace({
                       );
                       if (!(await handleApiError(res))) {
                         await refreshStudio(activeProject.id);
+                        showToast("Deleted clip");
                       }
+                    }}
+                    onConfirmPaid={async (confirmMeta, actionFn) => {
+                      await runWithOptionalConfirm(actionFn, confirmMeta);
+                    }}
+                    onOpenSettings={() => setSettingsOpen(true)}
+                    onNotify={showToast}
+                    onRefresh={async () => {
+                      await refreshStudio(activeProject.id);
                     }}
                     onAdvanceStage={navigateToStage}
                   />
@@ -1102,7 +1305,7 @@ export function StudioWorkspace({
       <Dialog
         open={Boolean(pendingConfirm)}
         onOpenChange={(open) => {
-          if (!open && !confirmBusy) setPendingConfirm(null);
+          if (!open) setPendingConfirm(null);
         }}
       >
         <DialogContent className="max-w-md border-[rgba(148,179,224,0.22)] bg-[rgba(11,17,32,0.92)] text-[#f1f5f9] backdrop-blur-2xl">
@@ -1149,28 +1352,18 @@ export function StudioWorkspace({
                 <Button
                   variant="outline"
                   onClick={() => setPendingConfirm(null)}
-                  disabled={confirmBusy}
                 >
                   Cancel
                 </Button>
                 <Button
-                  disabled={confirmBusy}
                   className="bg-[#e2e8f0] text-[#050811] hover:bg-white"
-                  onClick={async () => {
-                    setConfirmBusy(true);
-                    try {
-                      await pendingConfirm.onConfirm();
-                      setPendingConfirm(null);
-                    } finally {
-                      setConfirmBusy(false);
-                    }
+                  onClick={() => {
+                    const run = pendingConfirm.onConfirm;
+                    setPendingConfirm(null);
+                    void run();
                   }}
                 >
-                  {confirmBusy ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Sparkles className="h-3.5 w-3.5" />
-                  )}
+                  <Sparkles className="h-3.5 w-3.5" />
                   Confirm
                 </Button>
               </div>

@@ -6,11 +6,13 @@ import {
   assets,
   audioTracks,
   clips,
+  clipTakes,
   episodes,
   jobs,
   projects,
 } from "@/db/schema";
 import { isRealApiKey } from "@/lib/adapters/types";
+import { getStage1EngineMode } from "@/lib/narrative/feature-flag";
 import { getStudioSettings } from "@/lib/spend-guard";
 import type { StudioSnapshot } from "@/types/studio";
 
@@ -44,7 +46,33 @@ function loadProjectSnapshot(projectId: string): StudioSnapshot | null {
 
   const projectClips =
     epIds.length > 0
-      ? db.select().from(clips).where(inArray(clips.episodeId, epIds)).all()
+      ? db
+          .select()
+          .from(clips)
+          .where(inArray(clips.episodeId, epIds))
+          .all()
+          .sort((a, b) => {
+            if (a.episodeId !== b.episodeId) {
+              return epIds.indexOf(a.episodeId) - epIds.indexOf(b.episodeId);
+            }
+            if ((a.sortOrder ?? 0) !== (b.sortOrder ?? 0)) {
+              return (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
+            }
+            return a.sceneCode.localeCompare(b.sceneCode, undefined, {
+              numeric: true,
+            });
+          })
+      : [];
+
+  const clipIds = projectClips.map((c) => c.id);
+  const projectClipTakes =
+    clipIds.length > 0
+      ? db
+          .select()
+          .from(clipTakes)
+          .where(inArray(clipTakes.clipId, clipIds))
+          .all()
+          .sort((a, b) => a.takeNumber - b.takeNumber)
       : [];
 
   const projectAudio =
@@ -71,11 +99,13 @@ function loadProjectSnapshot(projectId: string): StudioSnapshot | null {
       kie: isRealApiKey(process.env.KIE_API_KEY),
       higgsfield: isRealApiKey(process.env.HIGGSFIELD_API_KEY),
     },
+    stage1EngineMode: getStage1EngineMode(),
     projects: allProjects,
     activeProject,
     assets: projectAssets,
     episodes: projectEpisodes,
     clips: projectClips,
+    clipTakes: projectClipTakes,
     audioTracks: projectAudio,
     jobs: recentJobs,
   };

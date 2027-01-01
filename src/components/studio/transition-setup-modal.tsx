@@ -1,9 +1,14 @@
 "use client";
 
 import * as React from "react";
-import { AnimatePresence, motion } from "framer-motion";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { ArrowLeft, ArrowRight, Check, Film, Layers, X } from "lucide-react";
-import { ALL_ASPECT_RATIOS, type AspectRatio } from "@/lib/adapters/types";
+import {
+  ASPECT_RATIO_DISPLAY_ORDER,
+  ASPECT_RATIO_HELPER_TEXT,
+  AspectRatioShape,
+} from "@/components/studio/aspect-ratio-shape";
+import type { AspectRatio } from "@/lib/adapters/types";
 import { cn } from "@/lib/utils";
 import { STYLE_PRESETS } from "@/types/studio";
 
@@ -133,37 +138,46 @@ export function TransitionSetupModal({
                     transition={{ duration: 0.16 }}
                     className="space-y-6"
                   >
-                    {/* All 11 Aspect Ratios */}
+                    {/* All 11 Aspect Ratios (Vertical → Square → Wide) */}
                     <div className="space-y-2.5">
-                      <label className="text-xs font-medium text-[#cbd5e1]">
-                        Select aspect ratio
-                      </label>
+                      <div className="flex flex-wrap items-baseline justify-between gap-2">
+                        <label className="text-xs font-medium text-[#cbd5e1]">
+                          Select aspect ratio
+                        </label>
+                      </div>
                       <div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
-                        {ALL_ASPECT_RATIOS.map((r) => {
-                          const selected = aspectRatio === r.value;
+                        {ASPECT_RATIO_DISPLAY_ORDER.map((ratio) => {
+                          const selected = aspectRatio === ratio;
                           return (
                             <motion.button
-                              key={r.value}
+                              key={ratio}
                               type="button"
                               whileTap={{ scale: 0.96 }}
-                              onClick={() => setAspectRatio(r.value)}
+                              onClick={() => setAspectRatio(ratio)}
                               className={cn(
-                                "flex flex-col items-center justify-center rounded-xl border px-2.5 py-2.5 text-center transition-colors",
+                                "group flex flex-col items-center justify-center gap-1.5 rounded-xl border px-2 py-2.5 text-center transition-colors",
                                 selected
-                                  ? "border-[rgba(147,197,253,0.65)] bg-blue-500/18 text-[#f1f5f9]"
+                                  ? "border-sky-400/60 bg-sky-400/10 text-[#f1f5f9]"
                                   : "border-[rgba(148,179,224,0.14)] bg-[#050811]/70 text-[#94a3b8] hover:border-[rgba(148,179,224,0.3)] hover:text-[#f1f5f9]"
                               )}
                             >
-                              <span className="font-mono text-xs font-semibold">
-                                {r.value}
-                              </span>
-                              <span className="mt-0.5 text-[10px] opacity-75">
-                                Tier {r.tier}
+                              <AspectRatioShape
+                                ratio={ratio}
+                                selected={selected}
+                              />
+                              <span className="font-sans text-xs font-medium leading-none">
+                                {ratio}
                               </span>
                             </motion.button>
                           );
                         })}
                       </div>
+                      <p className="text-[11px] text-[#94a3b8]">
+                        <span className="font-medium text-sky-300">
+                          {aspectRatio}
+                        </span>{" "}
+                        · {ASPECT_RATIO_HELPER_TEXT[aspectRatio]}
+                      </p>
                     </div>
 
                     {/* Visual Style Preview Grid */}
@@ -172,46 +186,15 @@ export function TransitionSetupModal({
                         Select style
                       </label>
                       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                        {STYLE_PRESETS.map((preset) => {
-                          const selected = styleId === preset.id;
-                          return (
-                            <motion.button
-                              key={preset.id}
-                              type="button"
-                              whileHover={{ y: -1 }}
-                              whileTap={{ scale: 0.97 }}
-                              onClick={() => setStyleId(preset.id)}
-                              className={cn(
-                                "group relative flex flex-col overflow-hidden rounded-xl border text-left transition-colors",
-                                selected
-                                  ? "border-[rgba(147,197,253,0.75)] ring-1 ring-blue-400/50"
-                                  : "border-[rgba(148,179,224,0.14)] hover:border-[rgba(148,179,224,0.35)]"
-                              )}
-                            >
-                              <div
-                                className={cn(
-                                  "relative h-20 w-full bg-gradient-to-br",
-                                  preset.gradientClass
-                                )}
-                              >
-                                <div className="absolute inset-0 bg-[radial-gradient(circle_at_30%_25%,rgba(147,197,253,0.22),transparent_60%)]" />
-                                {selected && (
-                                  <span className="absolute right-2 top-2 flex h-5 w-5 items-center justify-center rounded-full bg-blue-500 text-white shadow">
-                                    <Check className="h-3 w-3" />
-                                  </span>
-                                )}
-                              </div>
-                              <div className="flex-1 bg-[#050811]/90 p-2.5">
-                                <div className="text-xs font-semibold text-[#f1f5f9]">
-                                  {preset.label}
-                                </div>
-                                <div className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-[#94a3b8]">
-                                  {preset.tagline}
-                                </div>
-                              </div>
-                            </motion.button>
-                          );
-                        })}
+                        {STYLE_PRESETS.map((preset) => (
+                          <RotatingStyleCard
+                            key={preset.id}
+                            preset={preset}
+                            selected={styleId === preset.id}
+                            modalOpen={open && step === 1}
+                            onSelect={() => setStyleId(preset.id)}
+                          />
+                        ))}
                       </div>
                     </div>
                   </motion.div>
@@ -352,5 +335,127 @@ export function TransitionSetupModal({
         </motion.div>
       )}
     </AnimatePresence>
+  );
+}
+
+function RotatingStyleCard({
+  preset,
+  selected,
+  modalOpen,
+  onSelect,
+}: {
+  preset: (typeof STYLE_PRESETS)[number];
+  selected: boolean;
+  modalOpen: boolean;
+  onSelect: () => void;
+}) {
+  const prefersReducedMotion = useReducedMotion();
+  const [activeIndex, setActiveIndex] = React.useState<0 | 1>(0);
+
+  // Preload both images so crossfades never flicker
+  React.useEffect(() => {
+    for (const src of preset.previewImages) {
+      const img = new window.Image();
+      img.src = src;
+    }
+  }, [preset.previewImages]);
+
+  // Asynchronously staggered rotation while modal Step 1 is open
+  React.useEffect(() => {
+    if (!modalOpen || prefersReducedMotion) {
+      setActiveIndex(0);
+      return;
+    }
+
+    let intervalId: number | undefined;
+    const timeoutId = window.setTimeout(() => {
+      setActiveIndex(1);
+      intervalId = window.setInterval(() => {
+        setActiveIndex((prev) => (prev === 0 ? 1 : 0));
+      }, preset.intervalMs);
+    }, preset.initialDelayMs);
+
+    return () => {
+      window.clearTimeout(timeoutId);
+      if (intervalId !== undefined) window.clearInterval(intervalId);
+    };
+  }, [modalOpen, prefersReducedMotion, preset.initialDelayMs, preset.intervalMs]);
+
+  return (
+    <motion.button
+      type="button"
+      whileHover={{ y: -1 }}
+      whileTap={{ scale: 0.97 }}
+      onClick={onSelect}
+      className={cn(
+        "group relative flex flex-col overflow-hidden rounded-xl border text-left transition-colors",
+        selected
+          ? "border-[rgba(147,197,253,0.75)] ring-1 ring-blue-400/50"
+          : "border-[rgba(148,179,224,0.14)] hover:border-[rgba(148,179,224,0.35)]"
+      )}
+    >
+      <div
+        className={cn(
+          "relative aspect-[3/2] w-full overflow-hidden bg-gradient-to-br",
+          preset.gradientClass
+        )}
+      >
+        {preset.previewImages.map((src, idx) => {
+          const isActive = activeIndex === idx;
+          return (
+            <motion.img
+              key={src}
+              src={src}
+              alt={`${preset.label} preview ${idx + 1}`}
+              initial={false}
+              animate={
+                prefersReducedMotion
+                  ? { opacity: idx === 0 ? 1 : 0, scale: 1 }
+                  : {
+                      opacity: isActive ? 1 : 0,
+                      scale: isActive ? 1.0 : 1.05,
+                    }
+              }
+              transition={{ duration: 0.9, ease: "easeInOut" }}
+              className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center"
+            />
+          );
+        })}
+
+        {/* Subtle bottom fade into dark card footer */}
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0b1220] via-transparent to-transparent" />
+
+        {/* Subtle 2-dot micro-indicator (bottom-left) */}
+        <div className="pointer-events-none absolute bottom-1.5 left-2 z-10 flex items-center gap-1">
+          {[0, 1].map((dotIdx) => (
+            <span
+              key={dotIdx}
+              className={cn(
+                "h-1 rounded-full backdrop-blur-sm transition-all duration-300",
+                activeIndex === dotIdx
+                  ? "w-3 bg-white/90"
+                  : "w-1 bg-white/40"
+              )}
+            />
+          ))}
+        </div>
+
+        {/* Selected checkmark badge (z-20 with drop shadow for bright images) */}
+        {selected && (
+          <span className="absolute right-2 top-2 z-20 flex h-5 w-5 items-center justify-center rounded-full bg-blue-500 text-white shadow-lg ring-1 ring-black/20">
+            <Check className="h-3 w-3" />
+          </span>
+        )}
+      </div>
+
+      <div className="flex-1 bg-[#050811]/95 p-2.5">
+        <div className="text-xs font-semibold text-[#f1f5f9]">
+          {preset.label}
+        </div>
+        <div className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-[#94a3b8]">
+          {preset.tagline}
+        </div>
+      </div>
+    </motion.button>
   );
 }

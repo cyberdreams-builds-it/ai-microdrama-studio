@@ -9,6 +9,14 @@ import {
   Settings,
   Wallet,
 } from "lucide-react";
+import {
+  getStudioCursorEnabled,
+  setStudioCursorEnabled,
+} from "@/components/StudioCustomCursor";
+import {
+  ASPECT_RATIO_DISPLAY_ORDER,
+  AspectRatioShape,
+} from "@/components/studio/aspect-ratio-shape";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -38,9 +46,13 @@ import {
   type ImageProviderId,
   OPENROUTER_IMAGE_MODELS,
   type OpenRouterImageModelId,
+  OPENROUTER_VIDEO_MODELS,
+  type OpenRouterVideoModelId,
   type QueueTier,
   VIDEO_MODELS,
   type VideoModelId,
+  type VideoProviderId,
+  type VideoResolution,
 } from "@/lib/adapters/types";
 import { cn, formatUsd } from "@/lib/utils";
 import {
@@ -58,6 +70,7 @@ interface TopBarProps {
   onStageChange: (stage: StudioStage) => void;
   scriptTimerSec: number | null;
   castTimerSec: number | null;
+  episodesTimerSec?: number | null;
   onUpdateProjectDefaults: (patch: {
     title?: string;
     defaultAspectRatio?: AspectRatio;
@@ -74,6 +87,9 @@ interface TopBarProps {
     resetSessionSpend?: boolean;
     defaultQueueTier?: QueueTier;
     askBeforeGenerating?: boolean;
+    videoProvider?: VideoProviderId;
+    openrouterVideoModel?: OpenRouterVideoModelId;
+    defaultVideoResolution?: VideoResolution;
   }) => Promise<void>;
   settingsOpen: boolean;
   setSettingsOpen: (open: boolean) => void;
@@ -85,6 +101,7 @@ export function TopBar({
   onStageChange,
   scriptTimerSec,
   castTimerSec,
+  episodesTimerSec = null,
   onUpdateProjectDefaults,
   onUpdateProjectMeta,
   onUpdateSettings,
@@ -99,6 +116,42 @@ export function TopBar({
   const [capInput, setCapInput] = React.useState(
     settings.maxSessionSpendUsd.toFixed(2)
   );
+  const [customCursorOn, setCustomCursorOn] = React.useState(true);
+  const [liveVideoRates, setLiveVideoRates] = React.useState<
+    Record<
+      OpenRouterVideoModelId,
+      { ratesPerSecUsd: Record<VideoResolution, number> }
+    > | null
+  >(null);
+
+  React.useEffect(() => {
+    setCustomCursorOn(getStudioCursorEnabled());
+  }, []);
+
+  React.useEffect(() => {
+    if (!settingsOpen) return;
+    let cancelled = false;
+    fetch("/api/openrouter/video-models", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then(
+        (
+          data: {
+            models?: Record<
+              OpenRouterVideoModelId,
+              { ratesPerSecUsd: Record<VideoResolution, number> }
+            >;
+          } | null
+        ) => {
+          if (!cancelled && data?.models) {
+            setLiveVideoRates(data.models);
+          }
+        }
+      )
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [settingsOpen]);
 
   React.useEffect(() => {
     setTitleDraft(activeProject?.title ?? "Untitled Script");
@@ -192,8 +245,14 @@ export function TopBar({
       label: "Episodes",
       badgeText:
         snapshot.clips.length > 0
-          ? `${readyClipsCount}/${snapshot.clips.length}`
-          : null,
+          ? `${readyClipsCount}/${snapshot.clips.length}${
+              episodesTimerSec !== null
+                ? ` ${formatTimerMmSs(episodesTimerSec)}`
+                : ""
+            }`
+          : episodesTimerSec !== null
+            ? formatTimerMmSs(episodesTimerSec)
+            : null,
     },
     {
       id: 4,
@@ -230,8 +289,15 @@ export function TopBar({
             className="h-6 min-w-[96px] w-full max-w-[14rem] truncate rounded border border-transparent bg-transparent px-1.5 text-xs font-semibold text-[#f1f5f9] transition-colors hover:border-[rgba(148,179,224,0.16)] hover:bg-[#050811]/50 focus:border-[rgba(147,197,253,0.45)] focus:bg-[#050811]/80 focus:outline-none"
           />
           {lockedStyleLabel && activeProject && (
-            <span className="truncate px-1.5 text-[10px] text-[#94a3b8]">
-              {activeProject.defaultAspectRatio} · {lockedStyleLabel}
+            <span className="flex items-center gap-1 truncate px-1 text-[10px] text-[#94a3b8]">
+              <AspectRatioShape
+                ratio={activeProject.defaultAspectRatio as AspectRatio}
+                size="compact"
+                className="-ml-1"
+              />
+              <span>
+                {activeProject.defaultAspectRatio} · {lockedStyleLabel}
+              </span>
             </span>
           )}
         </div>
@@ -339,16 +405,282 @@ export function TopBar({
             </Button>
           </DialogTrigger>
 
-          <DialogContent className="max-w-lg border-[rgba(148,179,224,0.22)] bg-[rgba(11,17,32,0.94)] text-[#f1f5f9] backdrop-blur-2xl">
+          <DialogContent className="max-h-[88vh] max-w-xl overflow-y-auto border-[rgba(148,179,224,0.22)] bg-[rgba(11,17,32,0.94)] text-[#f1f5f9] backdrop-blur-2xl">
             <DialogHeader>
               <DialogTitle>Studio Settings &amp; Spend Guard</DialogTitle>
               <DialogDescription className="text-[#94a3b8]">
-                Project-wide aspect ratio, model adapters, queue routing, and
-                hard session spend cap.
+                Project-wide aspect ratio, OpenRouter &amp; Tein adapters,
+                resolution defaults, and hard session spend cap.
               </DialogDescription>
             </DialogHeader>
 
             <div className="space-y-4 pt-2">
+              {/* Video Generation Provider, Model & Resolution Controls */}
+              {(() => {
+                const activeVideoProvider: VideoProviderId =
+                  settings.videoProvider === "tein" ? "tein" : "openrouter";
+                const activeOrModel: OpenRouterVideoModelId =
+                  settings.openrouterVideoModel === "alibaba/happywan" ||
+                  settings.openrouterVideoModel === "alibaba/wan-3.0"
+                    ? settings.openrouterVideoModel
+                    : "meta/muse-video-2";
+                const isMuse = activeOrModel === "meta/muse-video-2";
+                const activeRes: VideoResolution = isMuse
+                  ? "720p"
+                  : settings.defaultVideoResolution === "480p" ||
+                      settings.defaultVideoResolution === "1080p"
+                    ? settings.defaultVideoResolution
+                    : "720p";
+
+                return (
+                  <div className="space-y-3 rounded-xl border border-[rgba(148,179,224,0.18)] bg-[#050811]/75 p-3.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-[#f1f5f9]">
+                        Video Generation
+                      </span>
+                      <Badge
+                        variant={
+                          activeVideoProvider === "openrouter"
+                            ? apiKeysConfigured.openrouter
+                              ? "emerald"
+                              : "outline"
+                            : apiKeysConfigured.tein
+                              ? "emerald"
+                              : "outline"
+                        }
+                      >
+                        {activeVideoProvider === "openrouter"
+                          ? apiKeysConfigured.openrouter
+                            ? "OpenRouter Live"
+                            : "Add OpenRouter Key"
+                          : apiKeysConfigured.tein
+                            ? "Tein Live"
+                            : "Tein Key Missing"}
+                      </Badge>
+                    </div>
+
+                    {/* Active Video Provider Toggle */}
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void onUpdateSettings({ videoProvider: "openrouter" })
+                        }
+                        className={cn(
+                          "flex flex-col items-start rounded-lg border px-3 py-2 text-left transition-colors",
+                          activeVideoProvider === "openrouter"
+                            ? "border-sky-400/70 bg-sky-500/12 text-white"
+                            : "border-slate-700/50 bg-slate-900/50 text-slate-300 hover:border-slate-500"
+                        )}
+                      >
+                        <span className="text-xs font-semibold">OpenRouter</span>
+                        <span className="text-[10px] text-[#94a3b8]">
+                          Primary · Uses OPENROUTER_API_KEY
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void onUpdateSettings({ videoProvider: "tein" })
+                        }
+                        className={cn(
+                          "flex flex-col items-start rounded-lg border px-3 py-2 text-left transition-colors",
+                          activeVideoProvider === "tein"
+                            ? "border-sky-400/70 bg-sky-500/12 text-white"
+                            : "border-slate-700/50 bg-slate-900/50 text-slate-300 hover:border-slate-500"
+                        )}
+                      >
+                        <span className="text-xs font-semibold">Tein</span>
+                        <span className="text-[10px] text-[#94a3b8]">
+                          {apiKeysConfigured.tein
+                            ? "Connected · Secondary provider"
+                            : "Optional — add Tein key to enable"}
+                        </span>
+                      </button>
+                    </div>
+
+                    {activeVideoProvider === "openrouter" ? (
+                      <>
+                        {/* Default OpenRouter Video Model Cards */}
+                        <div className="space-y-1.5">
+                          <label className="text-[11px] font-medium text-[#cbd5e1]">
+                            Default OpenRouter Video Model
+                          </label>
+                          <div className="space-y-1.5">
+                            {OPENROUTER_VIDEO_MODELS.map((m) => {
+                              const selected = activeOrModel === m.id;
+                              const liveRates =
+                                liveVideoRates?.[m.id]?.ratesPerSecUsd;
+                              const rateDisplay = liveRates
+                                ? m.id === "meta/muse-video-2"
+                                  ? `$${liveRates["720p"].toFixed(2)}/sec`
+                                  : `from $${Math.min(
+                                      liveRates["480p"],
+                                      liveRates["720p"],
+                                      liveRates["1080p"]
+                                    ).toFixed(2)}/sec`
+                                : m.rateBadge;
+                              return (
+                                <button
+                                  key={m.id}
+                                  type="button"
+                                  onClick={() =>
+                                    void onUpdateSettings({
+                                      openrouterVideoModel: m.id,
+                                    })
+                                  }
+                                  className={cn(
+                                    "flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left transition-colors",
+                                    selected
+                                      ? "border-sky-400/70 bg-sky-500/15 text-white"
+                                      : "border-slate-700/50 bg-slate-900/55 text-slate-300 hover:border-slate-500"
+                                  )}
+                                >
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-1.5 text-xs font-semibold">
+                                      <span>{m.label}</span>
+                                      {m.id === "meta/muse-video-2" && (
+                                        <span className="rounded bg-sky-400/20 px-1.5 py-0.5 text-[9px] font-medium text-sky-200">
+                                          Primary
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="truncate text-[10px] text-[#94a3b8]">
+                                      {m.specsText}
+                                    </div>
+                                  </div>
+                                  <span className="shrink-0 rounded-md bg-slate-950/80 px-2 py-0.5 font-mono text-[10px] font-medium text-sky-200">
+                                    {rateDisplay}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {/* Default Video Resolution Selector with Smart Model Guard */}
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between">
+                            <label className="text-[11px] font-medium text-[#cbd5e1]">
+                              Default Video Resolution
+                            </label>
+                            {isMuse && (
+                              <span className="text-[10px] text-sky-300">
+                                Muse Video 2 renders natively at 720p
+                              </span>
+                            )}
+                          </div>
+                          <div className="grid grid-cols-3 gap-1.5">
+                            {(
+                              [
+                                { id: "480p", label: "480p", sub: "Draft / Cheap" },
+                                { id: "720p", label: "720p", sub: "Standard" },
+                                { id: "1080p", label: "1080p", sub: "Master" },
+                              ] as const
+                            ).map((res) => {
+                              const disabled = isMuse && res.id !== "720p";
+                              const selected = activeRes === res.id;
+                              return (
+                                <button
+                                  key={res.id}
+                                  type="button"
+                                  disabled={disabled}
+                                  onClick={() =>
+                                    void onUpdateSettings({
+                                      defaultVideoResolution: res.id,
+                                    })
+                                  }
+                                  className={cn(
+                                    "flex flex-col items-center rounded-lg border py-1.5 text-center transition-colors",
+                                    selected
+                                      ? "border-sky-400 bg-sky-400/20 text-white"
+                                      : "border-slate-700/50 bg-slate-900/60 text-slate-300 hover:border-slate-500",
+                                    disabled &&
+                                      "cursor-not-allowed opacity-35 hover:border-slate-700/50"
+                                  )}
+                                >
+                                  <span className="font-mono text-xs font-semibold">
+                                    {res.label}
+                                  </span>
+                                  <span className="text-[9px] text-[#94a3b8]">
+                                    {res.sub}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </>
+                    ) : (
+                      activeProject && (
+                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                          <div className="space-y-1">
+                            <label className="text-[11px] font-medium text-[#cbd5e1]">
+                              Tein Video Model
+                            </label>
+                            <Select
+                              value={activeProject.defaultVideoModel}
+                              onValueChange={(val) =>
+                                onUpdateProjectDefaults({
+                                  defaultVideoModel: val as VideoModelId,
+                                })
+                              }
+                            >
+                              <SelectTrigger>
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectGroup>
+                                  <SelectLabel>Tein Video Adapters</SelectLabel>
+                                  {VIDEO_MODELS.map((m) => (
+                                    <SelectItem key={m.id} value={m.id}>
+                                      {m.label}
+                                    </SelectItem>
+                                  ))}
+                                </SelectGroup>
+                              </SelectContent>
+                            </Select>
+                          </div>
+
+                          <div className="space-y-1">
+                            <label className="text-[11px] font-medium text-[#cbd5e1]">
+                              Tein Queue Tier
+                            </label>
+                            <Select
+                              value={settings.defaultQueueTier}
+                              onValueChange={(val) =>
+                                onUpdateSettings({
+                                  defaultQueueTier: val as QueueTier,
+                                })
+                              }
+                            >
+                              <SelectTrigger>
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectGroup>
+                                  <SelectLabel>Tein Queue</SelectLabel>
+                                  <SelectItem value="vip">
+                                    VIP Slow-Queue (Lowest Cost)
+                                  </SelectItem>
+                                  <SelectItem value="standard">
+                                    Standard
+                                  </SelectItem>
+                                  <SelectItem value="priority">
+                                    Priority
+                                  </SelectItem>
+                                </SelectGroup>
+                              </SelectContent>
+                            </Select>
+                          </div>
+                        </div>
+                      )
+                    )}
+                  </div>
+                );
+              })()}
+
               {activeProject && (
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="space-y-1.5">
@@ -368,88 +700,19 @@ export function TopBar({
                       </SelectTrigger>
                       <SelectContent>
                         <SelectGroup>
-                          <SelectLabel>Tier 1 — Native</SelectLabel>
-                          {ALL_ASPECT_RATIOS.filter((r) => r.tier === 1).map(
-                            (r) => (
-                              <SelectItem key={r.value} value={r.value}>
-                                {r.label}
-                              </SelectItem>
-                            )
-                          )}
-                        </SelectGroup>
-                        <SelectGroup>
-                          <SelectLabel>Tier 2 — Tall Editorial</SelectLabel>
-                          {ALL_ASPECT_RATIOS.filter((r) => r.tier === 2).map(
-                            (r) => (
-                              <SelectItem key={r.value} value={r.value}>
-                                {r.label}
-                              </SelectItem>
-                            )
-                          )}
-                        </SelectGroup>
-                        <SelectGroup>
-                          <SelectLabel>Tier 3 — Wide Editorial</SelectLabel>
-                          {ALL_ASPECT_RATIOS.filter((r) => r.tier === 3).map(
-                            (r) => (
-                              <SelectItem key={r.value} value={r.value}>
-                                {r.label}
-                              </SelectItem>
-                            )
-                          )}
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-[#cbd5e1]">
-                      Queue Routing Tier
-                    </label>
-                    <Select
-                      value={settings.defaultQueueTier}
-                      onValueChange={(val) =>
-                        onUpdateSettings({
-                          defaultQueueTier: val as QueueTier,
-                        })
-                      }
-                    >
-                      <SelectTrigger>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectGroup>
-                          <SelectLabel>Tein Queue</SelectLabel>
-                          <SelectItem value="vip">
-                            VIP Slow-Queue (Lowest Cost)
-                          </SelectItem>
-                          <SelectItem value="standard">Standard</SelectItem>
-                          <SelectItem value="priority">Priority</SelectItem>
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-[#cbd5e1]">
-                      Default Video Model
-                    </label>
-                    <Select
-                      value={activeProject.defaultVideoModel}
-                      onValueChange={(val) =>
-                        onUpdateProjectDefaults({
-                          defaultVideoModel: val as VideoModelId,
-                        })
-                      }
-                    >
-                      <SelectTrigger>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectGroup>
-                          <SelectLabel>Video Adapters</SelectLabel>
-                          {VIDEO_MODELS.map((m) => (
-                            <SelectItem key={m.id} value={m.id}>
-                              {m.label}
+                          <SelectLabel>Aspect Ratio</SelectLabel>
+                          {ASPECT_RATIO_DISPLAY_ORDER.map((ratio) => (
+                            <SelectItem key={ratio} value={ratio}>
+                              <span className="flex items-center gap-2">
+                                <AspectRatioShape
+                                  ratio={ratio}
+                                  size="compact"
+                                  selected={
+                                    activeProject.defaultAspectRatio === ratio
+                                  }
+                                />
+                                <span>{ratio}</span>
+                              </span>
                             </SelectItem>
                           ))}
                         </SelectGroup>
@@ -486,7 +749,7 @@ export function TopBar({
                     </Select>
                   </div>
 
-                  <div className="space-y-1.5">
+                  <div className="space-y-1.5 sm:col-span-2">
                     <label className="text-xs font-medium text-[#cbd5e1]">
                       {(meta.imageProvider ?? "openrouter") === "openrouter"
                         ? "OpenRouter Image Model"
@@ -618,6 +881,24 @@ export function TopBar({
                   onCheckedChange={(checked) =>
                     onUpdateSettings({ askBeforeGenerating: checked })
                   }
+                />
+              </div>
+
+              <div className="flex items-center justify-between rounded-xl border border-[rgba(148,179,224,0.14)] bg-[#050811]/50 px-3.5 py-2.5">
+                <div>
+                  <div className="text-xs font-medium">
+                    Custom Studio Cursor
+                  </div>
+                  <div className="text-[11px] text-[#94a3b8]">
+                    Notched dart pointer with soft borderless shade (desktop mouse)
+                  </div>
+                </div>
+                <Switch
+                  checked={customCursorOn}
+                  onCheckedChange={(checked) => {
+                    setCustomCursorOn(checked);
+                    setStudioCursorEnabled(checked);
+                  }}
                 />
               </div>
 

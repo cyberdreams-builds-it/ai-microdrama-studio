@@ -162,7 +162,10 @@ export async function dispatchOpenRouterImage(
     resolution: req.resolution || "1K",
   };
   if (inputReferences.length > 0) {
-    body.input_references = inputReferences;
+    body.input_references = inputReferences.map((url) => ({
+      type: "image_url",
+      image_url: { url },
+    }));
   }
   if (req.seed !== undefined) {
     body.seed = req.seed;

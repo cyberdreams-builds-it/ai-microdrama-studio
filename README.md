@@ -31,3 +31,7 @@ Local-first desktop web studio for converting chapters and novels into serialize
    npm run dev
    ```
    Open `http://localhost:3000`.
+
+---
+
+Made by Isaac Peter.

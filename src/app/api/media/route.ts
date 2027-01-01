@@ -20,11 +20,22 @@ export async function GET(request: NextRequest) {
   }
 
   const storageRoot = path.resolve(process.cwd(), "storage");
-  const resolved = path.resolve(process.cwd(), relPath);
+  const publicVideosRoot = path.resolve(process.cwd(), "public", "assets", "videos");
+  const publicFramesRoot = path.resolve(process.cwd(), "public", "assets", "frames");
+  const normalizedRel =
+    relPath.startsWith("/assets/videos/") || relPath.startsWith("/assets/frames/")
+      ? path.join("public", relPath.slice(1))
+      : relPath;
+  const resolved = path.resolve(process.cwd(), normalizedRel);
 
-  if (!resolved.startsWith(storageRoot + path.sep)) {
+  const inAllowedRoot =
+    resolved.startsWith(storageRoot + path.sep) ||
+    resolved.startsWith(publicVideosRoot + path.sep) ||
+    resolved.startsWith(publicFramesRoot + path.sep);
+
+  if (!inAllowedRoot) {
     return NextResponse.json(
-      { error: "Access restricted to Local Media Vault (./storage)" },
+      { error: "Access restricted to Local Media Vault" },
       { status: 403 }
     );
   }
